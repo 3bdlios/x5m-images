@@ -1,0 +1,64 @@
+Package: amlx5m-boot
+Version: 1.0.2
+Architecture: all
+Maintainer: FARES3NZI <3bdlios@gmail.com>
+Section: base
+Priority: optional
+Homepage: https://github.com/3bdlios/x5m-images
+Source: https://github.com/3bdlios/x5m-images
+Description: amlx5m boot system: X5M Boot in Enigma2 (version, update from the X5M feed, boot menu), start confirmation and clean shutdown of the slot
+Depends: python3-core
+License: GPL-3.0-only
+Filename: amlx5m-boot_1.0.2_all.ipk
+Size: 18486
+MD5Sum: 804267ebdbc6f5cace5f17699654c62b
+SHA256sum: cc38ff0ee3150d8754966b757b7801ae80bcbf3bac5b360be0f0b02ffa68ddbc
+
+Package: x5m-base
+Version: 1.0.2
+Architecture: aarch64
+Maintainer: FARES3NZI <3bdlios@gmail.com>
+Section: base
+Priority: optional
+Homepage: https://github.com/3bdlios/x5m-images
+Source: https://github.com/3bdlios/x5m-images
+Description: X5M fixes for S905X5M boxes: video firmware through the TEE, OSD scaling, screenshots with the video, audio route, media disk, boot speed and the box name X5M
+Depends: python3-core
+License: GPL-3.0-only
+Filename: x5m-base_1.0.2_aarch64.ipk
+Size: 585490
+MD5Sum: 99f28415cbd16e1ec6181ba0fcd57561
+SHA256sum: a1135d8d15690f6d282701d921b572afa485652498ad19302523a12aff9dc256
+
+Package: x5m-ca
+Version: 1.0.2
+Architecture: aarch64
+Maintainer: FARES3NZI <3bdlios@gmail.com>
+Section: base
+Priority: optional
+Homepage: https://github.com/3bdlios/x5m-images
+Source: https://github.com/3bdlios/x5m-images
+Description: X5M hardware descrambler: the SC2 key table (x5m_seckey) and the CA bridge for every softcam on S905X5M boxes
+Depends: x5m-base
+License: GPL-2.0-only
+Filename: x5m-ca_1.0.2_aarch64.ipk
+Size: 23374
+MD5Sum: d851415ec1d4eab5189dc5210939e917
+SHA256sum: 2c1b0da6fb50a96d37b168cc16f9579dbd80badce33108474c8471f8fe8c8e0c
+
+Package: x5m-drivers
+Version: 1.0.2
+Architecture: aarch64
+Maintainer: FARES3NZI <3bdlios@gmail.com>
+Section: base
+Priority: optional
+Homepage: https://github.com/3bdlios/x5m-images
+Source: https://github.com/3bdlios/x5m-images
+Description: X5M kernel drivers for openATV 5.15.196: tuner GX1137 (with the vendor core), front display FD650/HT1628/AiP1944 with the X5M Front Display plugin, Wi-Fi RTL8189FS and QCA9377 (ath10k), autofs4
+Depends: x5m-base, amlx5m-boot
+Recommends: linux-firmware-ath10k-qca9377
+License: GPL-2.0-only
+Filename: x5m-drivers_1.0.2_aarch64.ipk
+Size: 877204
+MD5Sum: 26faa10c9dba76eb9fd13be70675e016
+SHA256sum: bd9fb6d3f98a325b2a85cd89bac3808c3ecd4b3c21aee9fc8cbb040940c37462

@@ -2,9 +2,20 @@
 
 OpenATV images for boxes with the Amlogic S905X5M, with the amlx5m boot system and the X5M package feed.
 
-- `feed/`: the opkg feed of the image (Software update).
+- `feed/`: the opkg feed of X5M (`src/gz x5m https://raw.githubusercontent.com/3bdlios/x5m-images/main/feed`,
+  installed by `amlx5m-boot` as `/etc/opkg/x5m-feed.conf`):
+  - `amlx5m-boot`: X5M Boot in Enigma2 (version, update, boot menu), start confirmation, clean shutdown
+  - `x5m-base`: video firmware through the TEE, OSD scaling, screenshots, audio route, media disk,
+    boot speed, box name; `x5m-guard` keeps these fixes in openATV files after feed updates
+  - `x5m-ca`: the SC2 hardware descrambler for every softcam
+  - `x5m-drivers`: tuner GX1137, front display (FD650 / HT1628 / AiP1944) with the X5M Front Display
+    plugin, Wi-Fi RTL8189FS and QCA9377, autofs4 (for openATV 8.0.1 amlx4sd, kernel 5.15.196)
 - `json/`: the image list the amlx5m recovery shows under Flash online.
   The images themselves are attached to the GitHub releases of this repository.
-- `amlx5m/`: sources of the amlx5m boot system.
+- `amlx5m/`: sources of the amlx5m boot system (GPL-3.0-only).
+- `packages/`: how the packages are built (`build.sh`, `mkipk.py`, `mkfeed.py`) and their own files.
+- `drivers/`: sources of the X5M kernel drivers, built with openATV's own kernel tree and GCC 16.2.0
+  (see `drivers/README.md`).
 
-Nothing is published here yet.
+Vendor files (video firmware, TEE files, the GX1137 core of the vendor's aml_media.ko) are shipped
+unchanged; their rights stay with their owners. Copyright 2026 FARES3NZI for the X5M work.

@@ -90,10 +90,15 @@ def _writeFile(path, data):
 	os.replace(tmp, path)
 
 
-def _writePartition(device, data):
+def _writePartition(device, data, chunk=1024 * 1024):
+	"""Writes only the chunks that differ: less wear and less work for the flash."""
 	with open(device, "r+b", buffering=0) as f:
-		f.write(data)
-		f.flush()
+		for at in range(0, len(data), chunk):
+			part = data[at:at + chunk]
+			f.seek(at)
+			if f.read(len(part)) != part:
+				f.seek(at)
+				f.write(part)
 		os.fsync(f.fileno())
 		f.seek(0)
 		back = f.read(len(data))
@@ -129,12 +134,15 @@ def install(bootRoot, kernelDevice, data, log=print):
 				old = f.read()
 			parse(old)
 			if old[:len(image)] != image:
-				_writeFile(previous, old)  # the fallback of aml_autoscript
+				# Renamed, not copied (one write less); between the rename and the new
+				# kernel.img the script starts kernel-prev.img.
+				os.replace(current, previous)
 				log(f"update: previous image {version(old) or '?'} kept as kernel-prev.img")
 		except (OSError, ImageError) as error:
 			log(f"update: the current image is not kept ({error})")
 	_writeFile(current, image)
 	_writeFile(os.path.join(bootRoot, "recovery.img"), recovery)
+	# (the vendor update mode and the 4K boxes start recovery.img)
 	if kernelDevice:
 		_writePartition(kernelDevice, image)
 	os.sync()

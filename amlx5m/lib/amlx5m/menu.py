@@ -24,6 +24,8 @@ KEYMAP = "rc_keymap.toml"
 TRIES = "tries"            # amlx5m/tries: slot starts not yet confirmed by Enigma2 (amlx5m-ok)
 MAX_TRIES = 3
 RECOVERY_FLAG = "recovery" # amlx5m/recovery, put there on a PC: the recovery opens once
+ORM_PLUGIN = "usr/lib/enigma2/python/Plugins/SystemPlugins/RecoveryManager"
+ORM_ONCE = "etc/enigma2/.orm-once"  # openATV's enigma2.sh starts the Recovery Manager once
 
 
 def uptime():
@@ -279,6 +281,10 @@ class App:
 				info = self.slots.get(n)
 				items.append((("slot", n), ("Slot {n}", {"n": n}), info["text"] if info else "empty", "on" if info else "off",
 				              "OK: start it once. RIGHT: make it the default." if info else "Empty slot."))
+			for n in boot.SLOTS:
+				if self.slots.get(n) and os.path.exists(os.path.join(SLOTDATA, f"linuxrootfs{n}", ORM_PLUGIN)):
+					items.append((("orm", n), ("Recovery Manager of slot {n}", {"n": n}), "openATV", "action",
+					              "Starts the slot with openATV's Recovery Manager instead of Enigma2, once: online images, backups and flashing."))
 		elif code == "boot":
 			default = s.next()
 			items.append(("default", "Default system", (("Slot {n}", {"n": default}) if isinstance(default, int) else str(default)), "action",
@@ -371,6 +377,15 @@ class App:
 
 	def doItem(self, key):
 		"""Runs a recovery item; returns a result for recovery() to return, or None."""
+		if isinstance(key, tuple) and key[0] == "orm":
+			self.waitData()
+			try:
+				with open(os.path.join(SLOTDATA, f"linuxrootfs{key[1]}", ORM_ONCE), "w"):
+					pass
+			except OSError as error:
+				log(f"orm: {error}")
+				return None
+			return key[1]
 		if isinstance(key, tuple) and key[0] == "slot":
 			if key[1] in self.slots:
 				return key[1]

@@ -1,0 +1,152 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides: x5m-guard
+# Required-Start: $local_fs
+# Default-Start: S
+# Default-Stop:
+# Short-Description: X5M fixes in openATV files, kept after feed updates
+### END INIT INFO
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M. Copyright 2026 FARES3NZI.
+#
+# Some X5M fixes are lines in files of openATV packages. A feed update puts the
+# package's own file back; this service writes the fix into it again: at the start
+# (before the scripts concerned run) and, through inotifyd, as soon as an update
+# writes one of these files. Every fix is applied only when it is missing.
+#
+#   /usr/bin/enigma2.sh            X5M libraries (OSD scaling, recording route), no sync
+#   /etc/init.d/dreamaudiod        audio route library
+#   /etc/asound.conf               HDMI PCM of the S905X5M (hw:0,1)
+#   /etc/init.d/amlx3sd-multiboot  box name X5M
+#   /etc/init.d/amlx3sd-vdec-tee   video firmware through /usr/lib/x5m/video-init.py
+#   /etc/inittab                   Enigma2 starts beside the network services
+#   /etc/init.d/bootmisc.sh        ldconfig only when a library folder changed
+#   /usr/bin/grab                  screenshots with the video (libx5m-grab.so)
+
+PIDFILE=/run/x5m-guard.pid
+X5M=/usr/lib/x5m
+
+log() { echo "x5m-guard: $*"; echo "x5m-guard: $*" > /dev/kmsg 2>/dev/null; }
+
+fix_enigma2_sh() {
+	f=/usr/bin/enigma2.sh
+	[ -f "$f" ] || return 0
+	if grep -q '^sync$' "$f"; then
+		sed -i 's|^sync$|# x5m: no sync here, it held the start of Enigma2 for seconds on a USB flash|' "$f"
+		log "enigma2.sh: start without sync"
+	fi
+	if ! grep -q 'libx5m-osd-scale.so' "$f" && grep -q '^enigma2bin=' "$f"; then
+		sed -i '/^enigma2bin=/i\
+LIBS="'$X5M'/libx5m-osd-scale.so $LIBS"\
+LIBS="'$X5M'/libx5m-record-route.so $LIBS"' "$f"
+		log "enigma2.sh: X5M libraries"
+	fi
+}
+
+fix_dreamaudiod() {
+	f=/etc/init.d/dreamaudiod
+	[ -f "$f" ] && ! grep -q libx5m-audio-route "$f" || return 0
+	sed -i 's|^\([[:space:]]*\)/usr/bin/dreamaudiod|\1LD_PRELOAD='$X5M'/libx5m-audio-route.so /usr/bin/dreamaudiod|' "$f"
+	log "dreamaudiod: audio route"
+}
+
+fix_asound() {
+	f=/etc/asound.conf
+	[ -f "$f" ] && grep -q 'slave.pcm "hw:0,2"' "$f" || return 0
+	sed -i 's|slave.pcm "hw:0,2"|slave.pcm "hw:0,1"|' "$f"
+	grep -q '^# X5M' "$f" || sed -i '1i # X5M HDMI PCM of the S905X5M: hw:0,1' "$f"
+	log "asound.conf: HDMI PCM hw:0,1"
+}
+
+fix_multiboot() {
+	f=/etc/init.d/amlx3sd-multiboot
+	[ -f "$f" ] && ! grep -q '^# X5M: box name' "$f" && grep -q '^if \[ -f "\$info" \]' "$f" || return 0
+	awk -v lib="$X5M" '!done && /^if \[ -f "\$info" \]/ {
+		print "# X5M: box name (Android reports Google for brand and model)"
+		print "if [ -d " lib " ]; then"
+		print "    brand=Amlogic"
+		print "    model=X5M"
+		print "fi"
+		done = 1
+	} { print }' "$f" > "$f.new" && chmod 755 "$f.new" && mv "$f.new" "$f"
+	log "amlx3sd-multiboot: box name X5M"
+}
+
+fix_vdec_tee() {
+	f=/etc/init.d/amlx3sd-vdec-tee
+	[ -f "$f" ] && ! grep -q '^# X5M video firmware' "$f" || return 0
+	[ -e "$f.before-x5m" ] || cp -p "$f" "$f.before-x5m"
+	cat > "$f.new" <<-'EOF'
+	#!/bin/sh
+	# X5M video firmware: the S905X5M decoder through the TEE (/usr/lib/x5m/video-init.py);
+	# openATV's script is kept as amlx3sd-vdec-tee.before-x5m, the fallback of video-init.py.
+	case "$1" in
+	start)
+	 [ -f /run/x5m/video-ready ] && exit 0
+	 /usr/bin/python3 /usr/lib/x5m/video-init.py >>/run/x5m-video-init.log 2>&1
+	 ;;
+	esac
+	EOF
+	chmod 755 "$f.new"
+	mv "$f.new" "$f"
+	log "amlx3sd-vdec-tee: X5M video firmware"
+}
+
+fix_inittab() {
+	f=/etc/inittab
+	grep -q '^l3:3:wait:/etc/init.d/rc 3$' "$f" 2>/dev/null || return 0
+	sed -i 's|^l3:3:wait:/etc/init.d/rc 3$|l3:3:once:/etc/init.d/rc 3|' "$f"
+	log "inittab: Enigma2 beside the network services"
+}
+
+fix_bootmisc() {
+	f=/etc/init.d/bootmisc.sh
+	[ -f "$f" ] && grep -q '^[[:space:]]*/sbin/ldconfig$' "$f" || return 0
+	sed -i 's|^\([[:space:]]*\)/sbin/ldconfig$|\1# X5M: only when a library folder changed since the last cache\
+\1if [ ! -s /etc/ld.so.cache ] \|\| [ -n "$(find /lib /usr/lib /etc/ld.so.conf -maxdepth 0 -newer /etc/ld.so.cache)" ]; then /sbin/ldconfig; fi|' "$f"
+	log "bootmisc.sh: ldconfig when needed"
+}
+
+fix_grab() {
+	f=/usr/bin/grab
+	[ -f "$f" ] && ! grep -q libx5m-grab "$f" 2>/dev/null || return 0
+	mv "$f" "$f.bin"
+	printf '#!/bin/sh\n# X5M: video screenshots on S905X5M (amvideocap), see libx5m-grab.so\nLD_PRELOAD=%s/libx5m-grab.so exec /usr/bin/grab.bin "$@"\n' "$X5M" > "$f"
+	chmod 755 "$f"
+	log "grab: screenshots with the video"
+}
+
+all() {
+	fix_enigma2_sh; fix_dreamaudiod; fix_asound; fix_multiboot; fix_vdec_tee
+	fix_inittab; fix_bootmisc; fix_grab
+}
+
+case "${1:-start}" in
+start)
+	all
+	if ! { [ -r $PIDFILE ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; }; then
+		inotifyd "$0" /usr/bin:wy /etc/init.d:wy /etc:wy >/dev/null 2>&1 &
+		echo $! > $PIDFILE
+	fi
+	;;
+stop)
+	[ -r $PIDFILE ] && kill "$(cat $PIDFILE)" 2>/dev/null
+	rm -f $PIDFILE
+	;;
+apply)
+	all
+	;;
+w|y)	# inotifyd: $2 folder, $3 file
+	case "$2/$3" in
+	/usr/bin/enigma2.sh) fix_enigma2_sh ;;
+	/usr/bin/grab) fix_grab ;;
+	/etc/init.d/dreamaudiod) fix_dreamaudiod ;;
+	/etc/init.d/amlx3sd-multiboot) fix_multiboot ;;
+	/etc/init.d/amlx3sd-vdec-tee) fix_vdec_tee ;;
+	/etc/init.d/bootmisc.sh) fix_bootmisc ;;
+	/etc/asound.conf) fix_asound ;;
+	/etc/inittab) fix_inittab ;;
+	esac
+	;;
+esac
+exit 0

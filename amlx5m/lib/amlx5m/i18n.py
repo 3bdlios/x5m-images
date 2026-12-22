@@ -63,6 +63,9 @@ AR = {
 	"Show what went wrong": "عرض سبب المشكلة",
 	"boot log": "سجل الإقلاع",
 	"Language": "اللغة",
+	"Recovery Manager of slot {n}": "Recovery Manager للنظام {n}",
+	"Starts the slot with openATV's Recovery Manager instead of Enigma2, once: online images, backups and flashing.":
+		"تشغيل النظام مرة واحدة مع Recovery Manager من openATV بدل Enigma2: تحميل الصور والنسخ الاحتياطي والفلاش.",
 	"amlx5m version": "إصدار amlx5m", "Update the boot system": "تحديث نظام الإقلاع", "Installed {v}": "المثبت {v}",
 	"OK: look for a newer amlx5m in the X5M feed (needs the network) and install it. The current one stays as the fallback.":
 		"OK: البحث عن إصدار أحدث من amlx5m في فيد X5M (يحتاج الشبكة) وتثبيته. الإصدار الحالي يبقى احتياطيًا.",
