@@ -1,0 +1,123 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
+# /init of the amlx5m initramfs: eMMC read-only, IR receiver, boot menu, then switch_root
+# into the chosen slot (linuxrootfsN on the data partition).
+export PATH=/sbin:/bin:/usr/sbin:/usr/bin LC_ALL=C TZ=UTC0 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/usr/lib/amlx5m
+
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+exec </dev/console >/dev/console 2>&1
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+# The serial console is slow: every kernel line there blocks interrupts and the IR
+# receiver loses edges. Only warnings and errors from here on (dmesg keeps all).
+echo 4 > /proc/sys/kernel/printk
+mount -t tmpfs -o mode=0755 tmpfs /run
+mount -t tmpfs -o mode=1777 tmpfs /tmp
+RUN=/run/amlx5m
+mkdir -p $RUN
+hostname amlx5m
+LOG=$RUN/init.log
+say() { echo "amlx5m: $*"; echo "$(cut -d' ' -f1 /proc/uptime) $*" >> $LOG; }
+
+rescue() {
+    say "$*"
+    while :; do setsid -c /bin/sh -i </dev/console >/dev/console 2>&1; sleep 1; done
+}
+
+say "start, kernel $(uname -r)"
+# 1. Android on the eMMC is never written: read-only before anything else runs.
+python3 -m amlx5m.menu protect >>$LOG 2>&1
+
+# 2. The display mode the vendor U-Boot started (the menu keeps it, see screen.py), and
+#    no text console on top of the menu.
+cat /sys/class/display/mode > $RUN/uboot-mode 2>/dev/null
+say "U-Boot display mode: $(cat $RUN/uboot-mode 2>/dev/null)"
+for vt in /sys/class/vtconsole/vtcon*; do
+    case "$(cat "$vt/name" 2>/dev/null)" in *"frame buffer"*) echo 0 > "$vt/bind" ;; esac
+done
+
+# 3. Infrared: receiver and protocol decoders. Its interrupt goes to the last CPU: on CPU 0
+#    the video and network interrupts delay it and NEC frames lose edges.
+modprobe meson-ir 2>>$LOG
+for d in nec rc5 rc6 sony jvc sanyo sharp rcmm xmp; do modprobe "ir-$d-decoder" 2>/dev/null; done
+irq_to_last_cpu() {
+    cpu=$(($(grep -c ^processor /proc/cpuinfo) - 1))
+    [ "$cpu" -ge 0 ] || return 0
+    name=$(basename "$(readlink -f "/sys/class/rc/$1/device")")
+    while read -r number rest; do
+        case "$rest" in *" $name") echo "$cpu" > "/proc/irq/${number%:}/smp_affinity_list" 2>/dev/null
+            say "IR interrupt ${number%:} ($name) on CPU $cpu"; return 0 ;;
+        esac
+    done < /proc/interrupts
+}
+for n in $(seq 1 30); do
+    rc=$(ls -d /sys/class/rc/rc* 2>/dev/null | head -n 1)
+    [ -n "$rc" ] && { irq_to_last_cpu "${rc##*/}"; break; }
+    sleep 0.1
+done
+
+# 4. Storage: USB sticks and SD cards; S905X5M Android compresses vendor for its own
+#    erofs decompressor (aml-erofs, read only).
+modprobe usb-storage 2>/dev/null
+modprobe sd_mod 2>/dev/null
+grep -qa "amlogic, s7d" /proc/device-tree/compatible && modprobe aml-erofs 2>>$LOG
+
+# 5. The menu. It writes $RUN/boot.env with the chosen slot, or reboots itself.
+mode=boot
+for arg in $(cat /proc/cmdline); do
+    case "$arg" in amlx5m.recovery=1|amlx3sd.recovery=1) mode=recovery ;; esac
+done
+while :; do
+    rm -f $RUN/boot.env
+    python3 -m amlx5m.menu "$mode" >>$RUN/menu.log 2>&1
+    [ -f $RUN/boot.env ] && break
+    say "menu ended without a choice"
+    tail -n 20 $RUN/menu.log
+    mode=recovery
+    sleep 2
+done
+. $RUN/boot.env
+say "starting $SLOT from $DATA"
+
+# 6. The slot.
+mkdir -p /slotdata /newroot
+# The menu mounted it already (journal replayed while the menu was on screen).
+grep -q " /slotdata " /proc/mounts || mount -t ext4 -o rw,noatime "$DATA" /slotdata || rescue "cannot mount $DATA"
+[ -e "/slotdata/$SLOT/sbin/init" ] || [ -L "/slotdata/$SLOT/sbin/init" ] || rescue "$SLOT has no /sbin/init"
+mount -o bind "/slotdata/$SLOT" /newroot || rescue "bind $SLOT"
+# Slots 2-4 run the kernel of slot 1: lend them its modules when they have none for it.
+release=$(uname -r)
+if [ "$SLOT" != linuxrootfs1 ] && [ ! -d "/newroot/lib/modules/$release" ] && [ -d "/slotdata/linuxrootfs1/lib/modules/$release" ]; then
+    mkdir -p "/newroot/lib/modules/$release"
+    mount -o bind,ro "/slotdata/linuxrootfs1/lib/modules/$release" "/newroot/lib/modules/$release"
+fi
+# Kernel log and this log of the start, on the data partition (read by the next menu).
+# No sync: the slot keeps the file system mounted, the kernel writes it out by itself.
+{ cat $LOG; echo "===== menu.log"; cat $RUN/menu.log; echo "===== dmesg"; dmesg; } > /slotdata/amlx5m-bootlog.txt 2>/dev/null
+umount -l /slotdata
+
+# 7. The medium is not a recording disk in the slot, except partition 4 (ext4 "hdd"):
+#    the shared media disk of every slot, mounted on /media/hdd.
+disk=$(basename "$(dirname "$(readlink -f "/sys/class/block/${BOOT##*/}")")")
+mkdir -p /newroot/etc/udev/mount.ignorelist.d
+for p in /sys/class/block/$disk/$disk*; do
+    case "$(cat "$p/partition" 2>/dev/null)" in 1|2|3) echo "/dev/${p##*/}" ;; esac
+done > /newroot/etc/udev/mount.ignorelist.d/amlx3sd-system
+for p in /sys/class/block/$disk/$disk*; do
+    [ "$(cat "$p/partition" 2>/dev/null)" = 4 ] || continue
+    [ "$(blkid -s LABEL -o value "/dev/${p##*/}" 2>/dev/null)" = hdd ] || continue
+    uuid=$(blkid -s UUID -o value "/dev/${p##*/}")
+    known=/newroot/etc/udev/known_devices
+    [ -n "$uuid" ] && ! grep -qs "^$uuid:" "$known" && echo "$uuid:/media/hdd" >> "$known"
+done
+
+for dir in dev proc sys; do
+    mount -o move "/$dir" "/newroot/$dir" || rescue "move /$dir"
+done
+umount /run 2>/dev/null
+echo "amlx5m: starting $SLOT"
+# The slot inherits this environment: no C locale (Python would write file names as
+# ASCII) and no UTC zone.
+unset LC_ALL TZ PYTHONDONTWRITEBYTECODE PYTHONPATH
+exec switch_root /newroot /sbin/init

@@ -1,0 +1,37 @@
+# amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI. GPL-3.0-only.
+# Vendor U-Boot script (aml_autoscript at power-on / update mode, cfgload where the vendor
+# U-Boot loads that one). Finds the amlx5m medium (USB stick or SD card) by the file
+# amlx5m/amlx5m.id on its first partition and starts amlx5m/kernel.img with dtb.img.
+# Reads only: no saveenv, nothing written to the eMMC.
+# Tests use "x${var}" = "x": test -z and test -n always fail on some vendor U-Boots.
+setenv amlx5m_saved "${bootargs}"
+if test "x${dtb_mem_addr}" = "x"; then setenv dtb_mem_addr 0x01000000; fi
+setenv amlx5m_args "console=ttyS0,115200n8 no_console_suspend fbcon=map:9 amlx3sd.sd=1 amlx5m=1 rdinit=/init loglevel=4 panic=15"
+if test "x${ethaddr}" != "x"; then setenv amlx5m_args "${amlx5m_args} mac=${ethaddr}"; fi
+for amlx5m_if in usb mmc; do
+    if test "${amlx5m_if}" = "usb"; then usb start; setenv amlx5m_devs "0 1 2 3"; else setenv amlx5m_devs "0"; fi
+    for amlx5m_dev in ${amlx5m_devs}; do
+        if fatsize ${amlx5m_if} ${amlx5m_dev}:1 amlx5m/amlx5m.id; then
+            # kernel.img, else the one before it (an update keeps it): a damaged or missing
+            # kernel.img still starts.
+            for amlx5m_img in kernel.img kernel-prev.img; do
+                if fatload ${amlx5m_if} ${amlx5m_dev}:1 0x02000000 amlx5m/${amlx5m_img}; then
+                    if fatload ${amlx5m_if} ${amlx5m_dev}:1 ${dtb_mem_addr} dtb.img; then
+                        echo "amlx5m: starting ${amlx5m_img} from ${amlx5m_if} ${amlx5m_dev}"
+                        setenv bootargs "${amlx5m_args}"
+                        bootm 0x02000000
+                        # Some vendor U-Boots return from a plain bootm of this image: step by step.
+                        bootm start 0x02000000
+                        bootm loados
+                        bootm prep
+                        bootm go
+                    else
+                        echo "amlx5m: ${amlx5m_if} ${amlx5m_dev} has no dtb.img"
+                    fi
+                fi
+            done
+        fi
+    done
+done
+setenv bootargs "${amlx5m_saved}"
+echo "amlx5m: no amlx5m medium found"

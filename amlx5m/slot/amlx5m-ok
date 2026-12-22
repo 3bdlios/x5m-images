@@ -1,0 +1,22 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
+# Enigma2 runs: this start counts as good. The amlx5m boot menu counts every slot start in
+# amlx5m/tries on the data partition and opens the emergency recovery after 3 starts that
+# never got here. Started in the background, it waits until Enigma2 has run for 60 s.
+case "${1:-start}" in start) ;; *) exit 0 ;; esac
+(
+    for n in $(seq 1 60); do pidof enigma2 >/dev/null && break; sleep 5; done
+    pidof enigma2 >/dev/null || exit 0
+    sleep 60
+    pidof enigma2 >/dev/null || exit 0
+    # amlx5m/tries on the data partition: the slot's / is a bind mount of linuxrootfsN in it.
+    data=$(awk '$2 == "/" && $1 ~ "^/dev/" { print $1 }' /proc/mounts | tail -n 1)
+    [ -b "$data" ] || exit 0
+    dir=/run/amlx5m-ok.$$
+    mkdir -p "$dir" && mount -t ext4 "$data" "$dir" || exit 0
+    [ -d "$dir/amlx5m" ] && echo 0 > "$dir/amlx5m/tries"
+    umount "$dir"
+    rmdir "$dir"
+) </dev/null >/dev/null 2>&1 &
+exit 0

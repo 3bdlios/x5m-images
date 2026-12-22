@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
+# Runlevels 0 and 6, after umountfs: the slot's root is a bind mount of the data
+# partition, and "mount -o remount,ro /" leaves the partition itself writable when a file is
+# still open. ext4 then replays its journal at the next start (10 s and more on a USB
+# stick, and the boot menu waits for it). The kernel's emergency remount makes every file
+# system read-only and clean, whatever is still open.
+case "${1:-}" in start|stop) ;; *) exit 0 ;; esac
+sync
+[ -w /proc/sysrq-trigger ] && echo u > /proc/sysrq-trigger
+n=0
+while [ $n -lt 20 ] && grep -qE " ext4 rw[ ,]" /proc/mounts; do sleep 0.1; n=$((n + 1)); done
+sync
+exit 0

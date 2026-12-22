@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
+"""Installs an amlx5m boot image from Enigma2 (the amlx5m-boot package runs this).
+
+  amlx5m-update IMAGE        install a boot image file
+  amlx5m-update --feed       install the newest image of the X5M feed, if it is newer
+  amlx5m-update --status     installed version
+
+The boot partition (/dev/block/by-name/bootoptions) is mounted for the write; the kernel
+partition is /dev/block/by-name/linuxkernel (both set up by amlx3sd-multiboot).
+"""
+import os
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, "/usr/lib/amlx5m")
+from amlx5m import update  # noqa: E402
+
+BOOT = "/dev/block/by-name/bootoptions"
+KERNEL = "/dev/block/by-name/linuxkernel"
+
+
+def fetch(url, limit=80 * 1024 * 1024, progress=None, timeout=30):
+	import ssl
+	import urllib.request
+	request = urllib.request.Request(url, headers={"User-Agent": "amlx5m-update"})
+	with urllib.request.urlopen(request, timeout=timeout, context=ssl.create_default_context()) as response:
+		data = response.read(limit + 1)
+	if len(data) > limit:
+		raise OSError(f"{url}: too large")
+	return data
+
+
+def withBoot(action):
+	boot = os.path.realpath(BOOT)
+	if not os.path.exists(boot):
+		raise SystemExit("amlx5m-update: no amlx5m boot partition (bootoptions)")
+	mounted = None
+	for line in open("/proc/mounts"):
+		source, target = line.split()[:2]
+		if os.path.exists(source) and os.path.realpath(source) == boot:
+			mounted = target
+	if mounted:
+		subprocess.run(["mount", "-o", "remount,rw", mounted], check=False)
+		return action(mounted)
+	path = tempfile.mkdtemp(prefix="amlx5m-boot.")
+	subprocess.run(["mount", "-t", "vfat", boot, path], check=True)
+	try:
+		return action(path)
+	finally:
+		subprocess.run(["umount", path], check=False)
+		os.rmdir(path)
+
+
+def main(argv):
+	if len(argv) < 2 or argv[1] in ("-h", "--help"):
+		print(__doc__.strip())
+		return 0
+	if argv[1] == "--status":
+		version, ident = withBoot(update.installed)
+		print(f"amlx5m {version or '?'} (id {ident[:12] or '?'})")
+		return 0
+	if argv[1] == "--feed":
+		info = update.feedInfo(fetch)
+		current, _ = withBoot(update.installed)
+		if update.versionKey(info["version"]) <= update.versionKey(current):
+			print(f"amlx5m {current} is the newest")
+			return 0
+		data = update.download(info, fetch)
+	else:
+		with open(argv[1], "rb") as f:
+			data = f.read()
+	update.parse(data)  # refuses anything but a whole amlx5m image before mounting
+	kernel = os.path.realpath(KERNEL) if os.path.exists(KERNEL) else None
+	version = withBoot(lambda root: update.install(root, kernel, data))
+	print(f"amlx5m {version} installed: it starts with the next restart")
+	return 0
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main(sys.argv))
+	except (update.ImageError, OSError, ValueError) as error:
+		print(f"amlx5m-update: {error}", file=sys.stderr)
+		sys.exit(1)
