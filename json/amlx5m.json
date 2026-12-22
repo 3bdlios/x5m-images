@@ -1,0 +1,11 @@
+{
+ "version": "0.9.1",
+ "date": "2026-12-22",
+ "url": "https://github.com/3bdlios/x5m-images/releases/download/amlx5m-0.9.1/kernel.img",
+ "sha256": "faab826121dfc724498253a7b7258b959f004cdb4ab34122391d06dd0ef96d56",
+ "size": 31021056,
+ "notes": {
+  "en": "Test release of the amlx5m update from the recovery.",
+  "ar": "نسخة تجريبية لتحديث amlx5m من الريكفري."
+ }
+}
