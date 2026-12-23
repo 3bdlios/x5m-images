@@ -19,3 +19,12 @@ OpenATV images for boxes with the Amlogic S905X5M, with the amlx5m boot system a
 
 Vendor files (video firmware, TEE files, the GX1137 core of the vendor's aml_media.ko) are shipped
 unchanged; their rights stay with their owners. Copyright 2026 FARES3NZI for the X5M work.
+
+## Fixes
+
+**BISS fix (x5m-ca 1.0.4)** — BISS channels descramble on S905X5M boxes, on the TV and in
+streams (browser, VLC). Install on the box (telnet/SSH):
+
+    wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/x5m-biss-fix.sh | sh
+
+Boxes with the X5M feed: `opkg update && opkg upgrade x5m-ca`.

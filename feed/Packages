@@ -31,20 +31,20 @@ MD5Sum: 99f28415cbd16e1ec6181ba0fcd57561
 SHA256sum: a1135d8d15690f6d282701d921b572afa485652498ad19302523a12aff9dc256
 
 Package: x5m-ca
-Version: 1.0.2
+Version: 1.0.4
 Architecture: aarch64
 Maintainer: FARES3NZI <3bdlios@gmail.com>
 Section: base
 Priority: optional
 Homepage: https://github.com/3bdlios/x5m-images
 Source: https://github.com/3bdlios/x5m-images
-Description: X5M hardware descrambler: the SC2 key table (x5m_seckey) and the CA bridge for every softcam on S905X5M boxes
+Description: X5M hardware descrambler: the SC2 key table (x5m_seckey) and the CA bridge for every softcam on S905X5M boxes; 1.0.4: BISS (constant CW) channels descramble, also in streams
 Depends: x5m-base
 License: GPL-2.0-only
-Filename: x5m-ca_1.0.2_aarch64.ipk
-Size: 23374
-MD5Sum: d851415ec1d4eab5189dc5210939e917
-SHA256sum: 2c1b0da6fb50a96d37b168cc16f9579dbd80badce33108474c8471f8fe8c8e0c
+Filename: x5m-ca_1.0.4_aarch64.ipk
+Size: 23616
+MD5Sum: 6ae60745de6d8c0f22dc973b08ce896e
+SHA256sum: 49e78ed7db5477c4a0137d4b493d163f0d72b9752b4059826d05b37277bd3266
 
 Package: x5m-drivers
 Version: 1.0.2
