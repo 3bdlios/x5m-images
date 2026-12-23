@@ -28,3 +28,12 @@ streams (browser, VLC). Install on the box (telnet/SSH):
     wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/x5m-biss-fix.sh | sh
 
 Boxes with the X5M feed: `opkg update && opkg upgrade x5m-ca`.
+
+**VLC settings for X5M streams** — black screen in VLC on Intel graphics, or on 10-bit
+feed channels: video decoded by the CPU, deinterlacing "Bob". Close VLC, run once, open VLC again.
+
+- Windows: download and double-click
+  [vlc-x5m.bat](https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/vlc-x5m.bat)
+- Linux: `wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/vlc-x5m.sh | sh`
+- Android / iPhone (VLC app): Settings → Video → Hardware acceleration: Disabled;
+  Deinterlace: Bob (or Off)
