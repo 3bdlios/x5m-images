@@ -37,3 +37,8 @@ feed channels: video decoded by the CPU, deinterlacing "Bob". Close VLC, run onc
 - Linux: `wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/vlc-x5m.sh | sh`
 - Android / iPhone (VLC app): Settings → Video → Hardware acceleration: Disabled;
   Deinterlace: Bob (or Off)
+
+**Sound for the SkyBlue422 plugin** (10-bit 4:2:2 feed channels) — its player sends the sound
+to a dead output on S905X5M boxes (no sound, and the picture lags). On the box:
+
+    wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/x5m-skyblue422-audio.sh | sh
