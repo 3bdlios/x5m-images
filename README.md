@@ -33,13 +33,13 @@ streams (browser, VLC). Install on the box (telnet/SSH):
 Boxes with the X5M feed: `opkg update && opkg upgrade x5m-ca`.
 
 **VLC settings for X5M streams** — black screen in VLC on Intel graphics, or on 10-bit
-feed channels: video decoded by the CPU, deinterlacing "Bob". Close VLC, run once, open VLC again.
+feed channels: video decoded by the CPU, deinterlacing "Yadif 2x". Close VLC, run once, open VLC again.
 
 - Windows: download and double-click
   [vlc-x5m.bat](https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/vlc-x5m.bat)
 - Linux: `wget -qO- https://raw.githubusercontent.com/3bdlios/x5m-images/main/fixes/vlc-x5m.sh | sh`
 - Android / iPhone (VLC app): Settings → Video → Hardware acceleration: Disabled;
-  Deinterlace: Bob (or Off)
+  Deinterlace: Yadif 2x (or Off)
 
 **Sound for the SkyBlue422 plugin** (10-bit 4:2:2 feed channels) — its player sends the sound
 to a dead output on S905X5M boxes (no sound, and the picture lags). On the box:
