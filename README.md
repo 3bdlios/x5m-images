@@ -2,6 +2,9 @@
 
 OpenATV images for boxes with the Amlogic S905X5M, with the amlx5m boot system and the X5M package feed.
 
+- `feed-8.0.1/`: the opkg feed of the X5M image built from the openATV 8.0.1 sources: Enigma2, plugins,
+  libraries, kernel modules and the X5M packages (`/etc/opkg/x5m-feed.conf` of that image). Do not add it to
+  images made before 2026-12-25; they use `feed/`.
 - `feed/`: the opkg feed of X5M (`src/gz x5m https://raw.githubusercontent.com/3bdlios/x5m-images/main/feed`,
   installed by `amlx5m-boot` as `/etc/opkg/x5m-feed.conf`):
   - `amlx5m-boot`: X5M Boot in Enigma2 (version, update, boot menu), start confirmation, clean shutdown
