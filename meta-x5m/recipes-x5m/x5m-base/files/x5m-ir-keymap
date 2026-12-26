@@ -1,0 +1,50 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+# The remote control in Enigma2: the keymap taught in the amlx5m boot menu
+# (amlx5m/rc_keymap.toml on the boot partition, the same for every slot); without one,
+# all protocols with no keys (ir-keytable -t shows the codes).
+# Called by udev for the meson-ir input device, or as "x5m-ir-keymap reload".
+# The IR interrupt goes to CPU 3: on CPU 0 the video and network interrupts delay it
+# and NEC edges get lost.
+# udev starts it without a PATH: the shell has its own, Python would not find modprobe.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [ "${1:-}" = reload ]; then
+	set -- $(ls -d /sys/class/rc/rc*/input*/event* 2>/dev/null | head -n 1)
+fi
+dev=${1%/input*/event*}
+rc=${dev##*/}
+case "$rc" in rc[0-9]*) ;; *) exit 1 ;; esac
+for p in nec rc5 rc6 sony jvc sanyo sharp rcmm xmp; do
+	modprobe "ir-$p-decoder" 2>/dev/null
+done
+map=/run/x5m-rc_keymap.toml
+rm -f "$map"
+boot=$(blkid -t LABEL=AMLX5BOOT -o device 2>/dev/null | head -n 1)
+if [ -b "$boot" ]; then
+	at=$(awk -v d="$boot" '$1 == d { print $2; exit }' /proc/mounts)
+	if [ -n "$at" ]; then
+		cp "$at/amlx5m/rc_keymap.toml" "$map" 2>/dev/null
+	else
+		dir=/run/x5m-rc.$$
+		mkdir -p "$dir"
+		if mount -t vfat -o ro "$boot" "$dir" 2>/dev/null; then
+			cp "$dir/amlx5m/rc_keymap.toml" "$map" 2>/dev/null
+			umount "$dir"
+		fi
+		rmdir "$dir"
+	fi
+fi
+if [ -s "$map" ]; then
+	ir-keytable -s "$rc" -c -w "$map" || exit 1
+else
+	ir-keytable -s "$rc" -c -p all || exit 1
+fi
+# The standby processor learns the power key too: it switches the box on after deep standby.
+python3 /usr/lib/x5m/ir-wakeup.py "$map" </dev/null >/dev/null 2>&1 &
+cpu=3
+[ "$(cat /sys/devices/system/cpu/cpu$cpu/online 2>/dev/null)" = 1 ] || cpu=0
+name=$(basename "$(readlink -f "/sys/class/rc/$rc/device")")
+irq=$(awk -v n="$name" '$NF == n || $NF == "meson_ir" { sub(":", "", $1); print $1; exit }' /proc/interrupts)
+[ -n "$irq" ] && echo $cpu > /proc/irq/$irq/smp_affinity_list
+exit 0

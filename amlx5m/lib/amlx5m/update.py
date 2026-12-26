@@ -117,6 +117,37 @@ def installed(bootRoot):
 		return "", ""
 
 
+# The device tree of the X5M image reserves 364 MB for the video decoders: two 2160p channels
+# fill them. One number of it changes. Any other dtb.img stays as it is.
+DTB_364 = "4e92883a2f67b076609af81325018e7774fabb1a90f7ce4bb37f8889b50d5eb9"
+DTB_600 = "aec0588d3737aa2c73d12ac357ee2e956bb385938eeccbafaa10872c430c86c8"
+DTB_SIZE_AT = 0x101f8
+DTB_SIZE = 0x25800000
+
+
+def moreVideoMemory(bootRoot, log=print, meminfo="/proc/meminfo"):
+	"""600 MB for the video decoders on boxes with 4 GB. The old file stays as dtb-original.img.
+	True if dtb.img was changed."""
+	path = os.path.join(bootRoot, "dtb.img")
+	try:
+		with open(path, "rb") as f:
+			old = f.read()
+		with open(meminfo) as f:
+			total = int(re.search(r"MemTotal:\s*(\d+)", f.read())[1])
+	except (OSError, TypeError):
+		return False
+	if hashlib.sha256(old).hexdigest() != DTB_364 or total < 3 * 1024 * 1024:
+		return False
+	new = bytearray(old)
+	struct.pack_into(">I", new, DTB_SIZE_AT, DTB_SIZE)
+	if hashlib.sha256(new).hexdigest() != DTB_600:
+		return False
+	_writeFile(os.path.join(bootRoot, "dtb-original.img"), old)
+	_writeFile(path, bytes(new))
+	log("update: 600 MB for the video decoders (before: dtb-original.img)")
+	return True
+
+
 def install(bootRoot, kernelDevice, data, log=print):
 	"""Installs a checked boot image. bootRoot: the writable boot partition; kernelDevice:
 	partition 2 (/dev/sda2) or None. Returns the installed version."""
@@ -145,6 +176,10 @@ def install(bootRoot, kernelDevice, data, log=print):
 	# (the vendor update mode and the 4K boxes start recovery.img)
 	if kernelDevice:
 		_writePartition(kernelDevice, image)
+	try:
+		moreVideoMemory(bootRoot, log)
+	except OSError as error:
+		log(f"update: dtb.img stays as it is ({error})")
 	os.sync()
 	log(f"update: amlx5m {new or '?'} installed (id {info['id'][:12]})")
 	return new

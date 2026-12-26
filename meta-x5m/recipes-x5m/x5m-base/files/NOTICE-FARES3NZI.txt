@@ -1,0 +1,20 @@
+X5M — FARES3NZI
+Copyright © 2026 FARES3NZI
+
+نسبة أعمال المشروع
+تُنسب أعمال تهيئة ودمج وإصلاح مشروع X5M وإضافاته وتعديلاته إلى FARES3NZI.
+يشمل ذلك تعديلات التوافق مع التيونر، الفيديو والصوت، العرض والسكن، التقاط الشاشة، الريموت، إدارة الحمل، وتوافق CA الموثقة في حصر المشروع.
+
+نطاق النسبة
+تخص هذه النسبة مساهمات المشروع وتعديلاته، ولا تدّعي ملكية OpenATV أو Enigma2 أو Linux أو OSCam أو CoreELEC أو البرامج الثابتة أو أي شفرة أو ملف أصلي لطرف ثالث.
+تبقى إشعارات المؤلفين الأصليين وتراخيص كل ملف سارية. لا يغيّر هذا الإشعار شروط GPL أو شروط إعادة التوزيع أو إتاحة المصدر الواجبة بموجب ترخيص الملف المعني.
+عند إعادة توزيع تعديلات X5M، يُرجى إبقاء اسم FARES3NZI وإشعارات التراخيص الأصلية وبيان مصدر التعديلات.
+
+Attribution
+X5M project integration, adaptations, fixes and original contributions: FARES3NZI.
+Upstream works retain their original authorship and applicable licenses.
+This notice does not replace or restrict rights granted by those licenses.
+
+Project: Amlogic X5M
+Documented baseline: OpenATV 8.0.1 / X5M / Linux 5.15.196
+Attribution recorded: 2026-12-19

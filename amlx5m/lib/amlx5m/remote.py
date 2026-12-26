@@ -35,22 +35,23 @@ KEYCODES = {
 }
 KEYNAMES = {code: name for name, code in KEYCODES.items()}
 
-# Keys taught one after the other (Enigma2 names; label as the screen shows it). The order
-# matches the printed X5M remote guide.
-TEACH_KEYS = (
-	("KEY_POWER", "POWER"), ("KEY_UP", "UP"), ("KEY_DOWN", "DOWN"), ("KEY_LEFT", "LEFT"),
-	("KEY_RIGHT", "RIGHT"), ("KEY_OK", "OK"), ("KEY_EXIT", "EXIT"), ("KEY_MENU", "MENU"),
+# Keys taught one after the other (Enigma2 names; label as the screen shows it): the main ones
+# first, arrows, OK and EXIT in front (they skip, go back and finish), then more on request.
+TEACH_MAIN = (
+	("KEY_UP", "UP"), ("KEY_DOWN", "DOWN"), ("KEY_LEFT", "LEFT"), ("KEY_RIGHT", "RIGHT"),
+	("KEY_OK", "OK"), ("KEY_EXIT", "EXIT"), ("KEY_MENU", "MENU"), ("KEY_POWER", "POWER"),
 	*((f"KEY_{n}", str(n)) for n in (1, 2, 3, 4, 5, 6, 7, 8, 9, 0)),
 	("KEY_RED", "RED"), ("KEY_GREEN", "GREEN"), ("KEY_YELLOW", "YELLOW"), ("KEY_BLUE", "BLUE"),
 	("KEY_CHANNELUP", "CHANNEL + / BOUQUET +"), ("KEY_CHANNELDOWN", "CHANNEL - / BOUQUET -"),
 	("KEY_VOLUMEUP", "VOLUME +"), ("KEY_VOLUMEDOWN", "VOLUME -"), ("KEY_MUTE", "MUTE"),
-	("KEY_INFO", "INFO"), ("KEY_EPG", "EPG"), ("KEY_BACK", "BACK / RECALL"), ("KEY_TEXT", "TEXT"),
-	("KEY_AUDIO", "AUDIO"), ("KEY_SUBTITLE", "SUBTITLE"),
-	("KEY_TV2", "TV / RADIO (one key)"), ("KEY_TV", "TV (own key)"), ("KEY_RADIO", "RADIO (own key)"),
-	("KEY_FAVORITES", "FAVORITES"), ("KEY_PVR", "PVR / RECORDINGS"),
+	("KEY_INFO", "INFO"), ("KEY_EPG", "EPG"), ("KEY_BACK", "BACK / RECALL"),
+)
+TEACH_MORE = (
 	("KEY_PLAYPAUSE", "PLAY / PAUSE (one key)"), ("KEY_PLAY", "PLAY (own key)"), ("KEY_PAUSE", "PAUSE (own key)"),
-	("KEY_STOP", "STOP"), ("KEY_REWIND", "REWIND"), ("KEY_FASTFORWARD", "FAST FORWARD"),
-	("KEY_RECORD", "RECORD"), ("KEY_PREVIOUS", "PREVIOUS"), ("KEY_NEXT", "NEXT"), ("KEY_HELP", "HELP"),
+	("KEY_STOP", "STOP"), ("KEY_REWIND", "REWIND"), ("KEY_FASTFORWARD", "FAST FORWARD"), ("KEY_RECORD", "RECORD"),
+	("KEY_PVR", "PVR / RECORDINGS"), ("KEY_TEXT", "TEXT"), ("KEY_AUDIO", "AUDIO"), ("KEY_SUBTITLE", "SUBTITLE"),
+	("KEY_TV2", "TV / RADIO (one key)"), ("KEY_TV", "TV (own key)"), ("KEY_RADIO", "RADIO (own key)"),
+	("KEY_FAVORITES", "FAVORITES"), ("KEY_PREVIOUS", "PREVIOUS"), ("KEY_NEXT", "NEXT"), ("KEY_HELP", "HELP"),
 	("KEY_F10", "MAGIC"), ("KEY_F1", "F1"), ("KEY_F2", "F2"), ("KEY_F3", "F3"), ("KEY_F4", "F4"),
 	("KEY_OPTION", "OPTION"), ("KEY_SAT", "SAT"), ("KEY_MODE", "MODE"), ("KEY_SWITCHVIDEOMODE", "VMODE / ASPECT"),
 	("KEY_VIDEO", "VIDEO / VOD"), ("KEY_VOD", "WEBTV"), ("KEY_MP3", "YOUTUBE"), ("KEY_PLAYER", "KODI"),
@@ -59,6 +60,7 @@ TEACH_KEYS = (
 	("KEY_PROGRAM", "TIMER"), ("KEY_SLEEP", "SLEEP"), ("KEY_ZOOM", "ZOOM"), ("KEY_SCREEN", "PIP"),
 	("KEY_BOOKMARKS", "BOOKMARKS / PORTAL"),
 )
+TEACH_KEYS = TEACH_MAIN + TEACH_MORE
 REQUIRED = ("KEY_UP", "KEY_DOWN", "KEY_OK", "KEY_EXIT")
 
 # Menu actions of a key (remote or keyboard)

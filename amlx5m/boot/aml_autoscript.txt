@@ -6,7 +6,7 @@
 # Tests use "x${var}" = "x": test -z and test -n always fail on some vendor U-Boots.
 setenv amlx5m_saved "${bootargs}"
 if test "x${dtb_mem_addr}" = "x"; then setenv dtb_mem_addr 0x01000000; fi
-setenv amlx5m_args "console=ttyS0,115200n8 no_console_suspend fbcon=map:9 amlx3sd.sd=1 amlx5m=1 rdinit=/init loglevel=4 panic=15"
+setenv amlx5m_args "console=ttyS0,115200n8 no_console_suspend fbcon=map:9 amlx5m=1 rdinit=/init loglevel=4 panic=15"
 if test "x${ethaddr}" != "x"; then setenv amlx5m_args "${amlx5m_args} mac=${ethaddr}"; fi
 for amlx5m_if in usb mmc; do
     if test "${amlx5m_if}" = "usb"; then usb start; setenv amlx5m_devs "0 1 2 3"; else setenv amlx5m_devs "0"; fi

@@ -1,0 +1,22 @@
+gtx-hdmimode: wait for the display
+
+A change of the HDMI mode was refused when another program held the DRM device at that
+moment, and it was never repeated: channels of 50 Hz stayed at 60 Hz.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Pending
+---
+--- a/gtx-hdmimode.c
++++ b/gtx-hdmimode.c
+@@ -225,6 +225,10 @@
+ 		perror("GTX DRM");
+ 		return 1;
+ 	}
++	/* Another program can hold the display for a moment (the boot menu, a player). Without it
++	 * the new mode is refused, and nobody asks again: wait up to two seconds. */
++	for (int i = 0; i < 1000 && !drmIsMaster(fd) && drmSetMaster(fd); i++)
++		usleep(2000);
+ 	drmModeResPtr res = drmModeGetResources(fd);
+ 	int result = -1;
+ 	for (int i = 0; res && i < res->count_connectors; i++) {

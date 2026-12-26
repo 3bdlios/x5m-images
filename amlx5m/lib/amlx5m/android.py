@@ -4,15 +4,15 @@
 
 The video decoder of S905X5M runs only through the secure OS (BL32): its trusted
 applications and the signed decoder firmware belong to each box's own Android build.
-They are copied, once per eMMC, to amlx3sd/tee/ on the boot partition, where the
-Enigma2 slots load them (amlx3sd-vdec-tee). The box's model goes to amlx3sd/android.txt.
+They are copied, once per eMMC, to amlx5m/tee/ on the boot partition, where the
+Enigma2 slots load them (x5m-base: video-init.py). The box's model goes to amlx5m/android.txt.
 
 Android 11+ keeps vendor inside the logical partition "super" (liblp, AOSP's format);
 on A/B boxes the active slot comes from the vendor U-Boot environment.
 
 The way to Android's files (vendor in super, the active slot, a read-only loop device, the
-TEE files to copy) follows amlx3sd of openATV (GPL-3.0-only), whose boot menu does the same
-for its SD card images.
+TEE files to copy) follows the boot system of openATV's SD card images for these SoCs
+(GPL-3.0-only), whose boot menu does the same.
 """
 import fcntl
 import glob
@@ -23,10 +23,10 @@ import zlib
 
 from . import storage
 
-EXCHANGE = "amlx3sd"          # folder on the boot partition shared with the Enigma2 slots
+EXCHANGE = "amlx5m"           # folder on the boot partition shared with the Enigma2 slots
 TEE_DIR = "tee"
 TEE_VERSION = "amlx5m-1"      # bumped when more files are copied: the folder is filled again
-FILES = {                     # path in Android's vendor file system -> name in amlx3sd/tee
+FILES = {                     # path in Android's vendor file system -> name in amlx5m/tee
 	"lib/firmware/video/video_ucode.bin": "video_ucode.bin",
 	"lib/firmware/mali_csffw.bin": "mali_csffw.bin",
 }
@@ -183,7 +183,7 @@ def readProps(path):
 
 
 def exported(bootRoot):
-	"""True when amlx3sd/tee/ already holds the files of this box's eMMC."""
+	"""True when amlx5m/tee/ already holds the files of this box's eMMC."""
 	cid = emmcCid()
 	tee = os.path.join(bootRoot, EXCHANGE, TEE_DIR)
 	return bool(cid) and storage.read(os.path.join(tee, "cid.txt")) == f"{cid} {TEE_VERSION}" and \
@@ -192,7 +192,7 @@ def exported(bootRoot):
 
 def export(bootRoot, log=print, force=False):
 	"""Copies the video firmware, trusted applications and GPU firmware of this box's Android
-	to amlx3sd/tee/, and its model to amlx3sd/android.txt. Skipped when done for this eMMC."""
+	to amlx5m/tee/, and its model to amlx5m/android.txt. Skipped when done for this eMMC."""
 	cid = emmcCid()
 	if not cid:
 		log("android: no eMMC, nothing to export")

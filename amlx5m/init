@@ -66,7 +66,7 @@ grep -qa "amlogic, s7d" /proc/device-tree/compatible && modprobe aml-erofs 2>>$L
 # 5. The menu. It writes $RUN/boot.env with the chosen slot, or reboots itself.
 mode=boot
 for arg in $(cat /proc/cmdline); do
-    case "$arg" in amlx5m.recovery=1|amlx3sd.recovery=1) mode=recovery ;; esac
+    case "$arg" in amlx5m.recovery=1) mode=recovery ;; esac
 done
 while :; do
     rm -f $RUN/boot.env
@@ -103,7 +103,7 @@ disk=$(basename "$(dirname "$(readlink -f "/sys/class/block/${BOOT##*/}")")")
 mkdir -p /newroot/etc/udev/mount.ignorelist.d
 for p in /sys/class/block/$disk/$disk*; do
     case "$(cat "$p/partition" 2>/dev/null)" in 1|2|3) echo "/dev/${p##*/}" ;; esac
-done > /newroot/etc/udev/mount.ignorelist.d/amlx3sd-system
+done > /newroot/etc/udev/mount.ignorelist.d/amlx5m-system
 for p in /sys/class/block/$disk/$disk*; do
     [ "$(cat "$p/partition" 2>/dev/null)" = 4 ] || continue
     [ "$(blkid -s LABEL -o value "/dev/${p##*/}" 2>/dev/null)" = hdd ] || continue

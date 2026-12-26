@@ -101,6 +101,54 @@ def loadFonts(path):
 	return faces
 
 
+def loadLogos(path):
+	"""{key: Canvas} from an amlx5m logo file (tools/mklogos.py); {} if it is missing."""
+	try:
+		with open(path, "rb") as stream:
+			data = zlib.decompress(stream.read())
+	except OSError:
+		return {}
+	if data[:4] != b"AX5L":
+		raise ValueError(f"{path}: not an amlx5m logo file")
+	_, count, width, height = struct.unpack_from("<HHHH", data, 4)
+	pos, logos, size = 12, {}, width * height * 4
+	for _ in range(count):
+		length = data[pos]
+		key = data[pos + 1:pos + 1 + length].decode()
+		pos += 1 + length
+		logo = Canvas(width, height)
+		logo.pixels[:] = data[pos:pos + size]
+		pos += size
+		logos[key] = logo
+	return logos
+
+
+def ring(radius, thickness, part, color, track, bg):
+	"""A ring sprite (a square Canvas): the arc from 12 o'clock clockwise over part (0..1) in
+	color, the rest in track, anti-aliased (2x2 samples) against the plain bg."""
+	import math
+	size = 2 * radius + 2
+	c = Canvas(size, size)
+	c.fill(0, 0, size, size, bg)
+	centre = size / 2
+	outer, inner = radius, max(0, radius - thickness)
+	limit = part * 2 * math.pi
+	for yy in range(size):
+		for xx in range(size):
+			inside = 0
+			for sy in (0.25, 0.75):
+				for sx in (0.25, 0.75):
+					dx, dy = xx + sx - centre, yy + sy - centre
+					inside += (inner * inner <= dx * dx + dy * dy if inner else True) and dx * dx + dy * dy <= outer * outer
+			if not inside:
+				continue
+			angle = math.atan2(dx, -dy) % (2 * math.pi)
+			fg = color if angle <= limit else track
+			base = yy * c.stride + xx * 4
+			c.pixels[base:base + 4] = blendTable(fg, bg)[inside * 15 // 4]
+	return c
+
+
 class Canvas:
 	"""width x height XRGB8888 pixels in a bytearray (stride width * 4)."""
 

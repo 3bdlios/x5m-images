@@ -1,0 +1,30 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+# Mali-G310: firmware of the box's Android (amlx5m/tee on the boot partition), the CSF
+# driver, and libMali.so for this GPU. rcS, before Enigma2.
+FW=/run/x5m/mali_csffw.bin
+LINK=/usr/lib/libMali.so
+TARGET=mali/valhall/libMali.so
+
+[ "${1:-start}" = start ] || exit 0
+[ "$(uname -r)" = 5.15.196 ] || exit 0
+[ -c /dev/mali0 ] && exit 0
+log() { echo "x5m-gpu: $*"; echo "x5m-gpu: $*" > /dev/kmsg; }
+
+mkdir -p /run/x5m/boot
+if [ ! -s $FW ]; then
+	dev=$(blkid -L AMLX5BOOT) && mount -t vfat -o ro "$dev" /run/x5m/boot && {
+		cp /run/x5m/boot/amlx5m/tee/mali_csffw.bin $FW 2>/dev/null
+		umount /run/x5m/boot
+	}
+fi
+[ -s $FW ] || { log "no mali_csffw.bin in amlx5m/tee of the boot partition"; exit 0; }
+
+if [ "$(readlink $LINK)" != $TARGET ] && [ -s /usr/lib/$TARGET ]; then
+	ln -s $TARGET $LINK.new && mv -f $LINK.new $LINK
+fi
+# The Bifrost build has the same driver name.
+grep -q '^mali_kbase ' /proc/modules && rmmod mali_kbase
+modprobe mali_kbase_csf && log "mali_kbase_csf loaded" || log "mali_kbase_csf failed"
+exit 0

@@ -1,0 +1,36 @@
+From: FARES3NZI
+Subject: [PATCH] media: video_sink: X5M: size of a 2160p second picture
+
+Copyright 2026 FARES3NZI (this change).
+Upstream-Status: Pending
+
+---
+--- a/common_drivers/drivers/media/video_sink/vpp.c	2026-12-26 05:11:35.520876319 +0300
++++ b/common_drivers/drivers/media/video_sink/vpp.c	2026-12-26 05:11:35.552875846 +0300
+@@ -56,6 +56,7 @@
+ #include "vpp_regs_s5.h"
+ #include "video_common.h"
+ #include "video_safa_reg.h"
++#include <linux/x5m-box.h>
+ 
+ #ifdef CONFIG_AMLOGIC_MEDIA_VRR
+ #include <linux/amlogic/media/vrr/vrr.h>
+@@ -2686,6 +2687,18 @@
+ 					next_frame_par->hscale_skip_count);
+ 			goto RESTART;
+ 		}
++	} else if (box_is_x5m() && input->layer_id == 1 &&
++		   (vf->type & VIDTYPE_COMPRESS) && !next_frame_par->nocomp &&
++		   w_in > 1920 && h_in > 1088) {
++		/* X5M: a 2160p channel as the second picture. The restarts above count the
++		 * skips twice, the compressed picture can only be halved: the window showed a
++		 * part of the picture. Halve it once in both directions. */
++		next_frame_par->vscale_skip_count = 1;
++		next_frame_par->hscale_skip_count = 1;
++		if (!force_skip_update) {
++			force_skip_update = true;
++			goto RESTART;
++		}
+ 	}
+ 
+ 	if ((skip_policy & 0xf0) && skip_policy_check) {

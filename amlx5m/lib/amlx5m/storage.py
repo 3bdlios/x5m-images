@@ -6,6 +6,7 @@ The medium has partition 1 FAT "AMLX5BOOT" (any AMLX<digit>BOOT is accepted, so 
 Enigma2 slots of openATV images find it), 2 the raw kernel, 3 ext4 data with the slots,
 and optionally 4 ext4 "hdd" (media disk). The eMMC (Android) is only ever read.
 """
+import ctypes
 import fcntl
 import glob
 import os
@@ -177,3 +178,76 @@ class Mounted:
 
 	def __exit__(self, *_):
 		umount(self.args[1])
+
+
+# ---------------------------------------------------------------- the data partition grows
+
+# The image file holds a data partition just large enough for the system (written in a minute).
+# The first start enlarges it: to 8 GB, or to the whole medium if less than 2 GB would be left
+# for the media partition (x5m-hdd makes that one from the rest).
+DATA_SECTORS = 8 * 1024 * 1024 * 2
+MEDIA_MIN = 2 * 1024 * 1024 * 2
+ALIGN = 2048
+BLKPG = 0x1269
+BLKPG_RESIZE_PARTITION = 3
+
+
+def dataTarget(start, size, end):
+	"""New size of the data partition (sectors) on a medium of end sectors."""
+	last = start + DATA_SECTORS
+	if end - last < MEDIA_MIN:
+		last = min(end, 0xFFFFFFFF)
+	return max(size, (last - start) // ALIGN * ALIGN)
+
+
+def growPartition(disk, part, log=print):
+	"""Enlarges partition 3 in the partition table: one sector with one new number, written at
+	once. Nothing else is touched, an interrupted start leaves the old or the new table."""
+	if disk == emmcDisk() or os.path.exists(f"/dev/{disk}boot0") or partitionOf(disk, 4):
+		return False
+	start, size = int(read(os.path.join(BLOCK, part, "start"), "0")), sectors(part)
+	target = dataTarget(start, size, sectors(disk))
+	if not start or target - size < ALIGN * 16:
+		return False
+	fd = os.open("/dev/" + disk, os.O_RDWR | os.O_SYNC)
+	try:
+		mbr = bytearray(os.pread(fd, 512, 0))
+		entry = 446 + 2 * 16
+		kind = mbr[entry + 4]
+		if mbr[510:512] != b"\x55\xaa" or kind != 0x83 or struct.unpack_from("<II", mbr, entry + 8) != (start, size) or any(mbr[494:510]):
+			log(f"grow: the partition table of {disk} is not the one of the image, kept")
+			return False
+		mbr[entry + 5:entry + 8] = b"\xfe\xff\xff"
+		struct.pack_into("<I", mbr, entry + 12, target)
+		if os.pwrite(fd, bytes(mbr), 0) != 512:
+			raise OSError("partition table not written")
+		os.fsync(fd)
+		info = ctypes.create_string_buffer(struct.pack("qqi64s64s4x", start * 512, target * 512, 3, b"", b""))
+		fcntl.ioctl(fd, BLKPG, struct.pack("iiiP", BLKPG_RESIZE_PARTITION, 0, 152, ctypes.addressof(info)))
+	finally:
+		os.close(fd)
+	end = time.monotonic() + 20  # udev may read the table again: the partition is gone for a moment
+	while (sectors(part) != target or not os.path.exists("/dev/" + part)) and time.monotonic() < end:
+		time.sleep(0.1)
+	log(f"grow: {part} {size // 2048} -> {sectors(part) // 2048} MiB")
+	return True
+
+
+def filesystemSmaller(node, part):
+	"""True if the ext4 file system ends well before its partition."""
+	with open(node, "rb") as f:
+		f.seek(1024)
+		sb = f.read(1024)
+	if sb[56:58] != b"\x53\xef":
+		return False
+	blocks = struct.unpack_from("<I", sb, 4)[0]
+	if struct.unpack_from("<I", sb, 96)[0] & 0x80:  # 64bit
+		blocks |= struct.unpack_from("<I", sb, 0x150)[0] << 32
+	return blocks * ((1024 << struct.unpack_from("<I", sb, 24)[0]) // 512) + 64 * 2048 < sectors(part)
+
+
+def growFilesystem(node, log=print):
+	"""Enlarges the mounted ext4 to its partition (online: the kernel does it, journaled)."""
+	result = subprocess.run(["resize2fs", node], capture_output=True, text=True)
+	log(f"grow: resize2fs {node}: rc {result.returncode} {(result.stderr or result.stdout).strip()[-160:]}")
+	return result.returncode == 0

@@ -1,0 +1,38 @@
+#!/bin/sh
+# X5M USB-only GX1137 startup; install only with the tested companion DTB.
+set -eu
+
+case "${1:-start}" in
+ start)
+  mkdir -p /run/x5m
+  exec >> /run/x5m/tuner-start.log 2>&1
+  date -Iseconds
+  if ! grep -q '^gx1137_x5m ' /proc/modules; then
+   modprobe gx1137_x5m
+  fi
+  count=0
+  while [ ! -c /dev/dvb/adapter0/frontend0 ] && [ "$count" -lt 10 ]; do sleep 1; count=$((count+1)); done
+  [ -c /dev/dvb/adapter0/frontend0 ] || { echo 'STOP: frontend not created'; exit 1; }
+  frontend_name=$(python3 - <<'PY2'
+import os,fcntl
+f=os.open('/dev/dvb/adapter0/frontend0',os.O_RDONLY|os.O_NONBLOCK)
+b=bytearray(168);fcntl.ioctl(f,0x80a86f3d,b);os.close(f)
+name=b[:128].split(b'\0')[0].decode()
+assert name in ('GX1137','X5M GX1137 (OEM bridge)'),name
+print(name)
+PY2
+)
+  echo "$frontend_name"
+  if ! grep -q '^x5m_nim ' /proc/modules; then
+   modprobe x5m_nim "frontend_name=$frontend_name"
+  fi
+  # Single physical frontend on BM201 TS0. Enigma may reselect sources for playback.
+  echo 0 > /sys/class/dmx/ts_clone
+  for d in 0 1 2 3 4 5 6 7 8 9; do
+   echo "$d local dma_$d" > /sys/class/dmx/dmx_source
+   echo "$d demod ts_0" > /sys/class/dmx/dmx_source
+  done
+  echo 'GX1137 ready'
+  ;;
+ stop) : ;; # Keep the callback resident while DVB still has references.
+esac

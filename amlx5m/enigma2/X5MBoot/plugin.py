@@ -2,9 +2,10 @@
 # amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
 """X5M Boot: the amlx5m boot system from Enigma2 (Menu > Setup > System, and the plugins).
 
-Version and update from the X5M feed, the boot menu (shown for some seconds or hidden), its
-language, and a restart into the amlx5m recovery. The settings live in bootconfig.txt on the
-boot partition, the update is amlx5m-update (the same check and install as the recovery).
+Always starting Enigma2 from the USB flash or SD card, the boot menu (shown for some seconds or
+hidden), its language, version and update from the X5M feed, and a restart into the amlx5m
+recovery. The settings live in bootconfig.txt on the boot partition (always starting Enigma2:
+x5m-autostart), the update is amlx5m-update (the same check and install as the recovery).
 """
 import os
 import re
@@ -12,33 +13,37 @@ import subprocess
 import sys
 import tempfile
 
-from Components.ActionMap import ActionMap
 from Components.config import config
-from Components.Label import Label
-from Components.MenuList import MenuList
+from Components.X5MLook import X5MScreen, pluginIcon
 from Plugins.Plugin import PluginDescriptor
 from Screens.MessageBox import MessageBox
-from Screens.Screen import Screen
 from Screens.Standby import TryQuitMainloop
-from twisted.internet.threads import deferToThread
 
 sys.path.insert(0, "/usr/lib/amlx5m")
 
 BOOT = "/dev/block/by-name/bootoptions"
 TIMEOUTS = (0, 3, 5, 10, 20, 30)
+AUTOSTART = "/usr/sbin/x5m-autostart"
 
 AR = {
 	"X5M Boot": "إقلاع X5M",
 	"amlx5m boot system: version, update, boot menu": "نظام إقلاع amlx5m: الإصدار والتحديث وقائمة الإقلاع",
-	"Installed version": "الإصدار المثبت",
 	"Look for an update": "البحث عن تحديث",
+	"In the X5M feed": "من فيد X5M",
 	"Update to {v}": "التحديث إلى {v}",
+	"The current version stays as the fallback": "الإصدار الحالي يبقى احتياطيًا",
+	"Always start Enigma2": "تشغيل الجهاز دائمًا على Enigma2",
+	"USB flash or SD card, also after a power cut": "من فلاشة USB أو بطاقة SD، وبعد انقطاع الكهرباء",
+	"on": "مفعّل", "off": "متوقف", "not available": "غير متاح",
 	"Boot menu": "قائمة الإقلاع",
-	"shown for {s} s": "ظاهرة {s} ث",
+	"How long it waits before the system starts": "مدة الانتظار قبل تشغيل النظام",
+	"{s} seconds": "{s} ثانية",
 	"hidden": "مخفية",
 	"Boot menu language": "لغة قائمة الإقلاع",
+	"Of the menu and the recovery": "للقائمة والريكفري",
 	"English": "الإنجليزية", "Arabic": "العربية",
 	"Restart into the recovery": "إعادة التشغيل إلى الريكفري",
+	"Repair, slots, remote control, images": "إصلاح، أنظمة، ريموت، نسخ",
 	"Looking in the X5M feed…": "البحث في فيد X5M…",
 	"amlx5m {v} is the newest.": "amlx5m {v} هو الأحدث.",
 	"amlx5m {v} is available.": "amlx5m {v} متوفر.",
@@ -49,7 +54,14 @@ AR = {
 	"Install amlx5m {v}? The current version stays as the fallback.": "تثبيت amlx5m {v}؟ الإصدار الحالي يبقى احتياطيًا.",
 	"Restart into the amlx5m recovery?": "إعادة التشغيل إلى ريكفري amlx5m؟",
 	"No amlx5m boot partition found.": "لم يتم العثور على قسم إقلاع amlx5m.",
-	"OK: change or start": "OK: تغيير أو تنفيذ",
+	"Saving…": "جارٍ الحفظ…",
+	"Not saved: {e}": "لم يتم الحفظ: {e}",
+	"Save with green.": "احفظ بالزر الأخضر.",
+	"Green saves it in the start settings of the internal memory. Android and its data are not touched, a copy of the settings is kept.":
+		"الأخضر يحفظه في إعدادات الإقلاع بالذاكرة الداخلية. أندرويد وبياناته ما تتغير، وتُحفظ نسخة من الإعدادات.",
+	"Green saves it: the box then starts Android at power-on again.": "الأخضر يحفظه، وبعدها يرجع الجهاز يشغّل أندرويد مع الكهرباء.",
+	"The box now always starts Enigma2 from the USB flash or SD card.": "الجهاز يشتغل الآن دائمًا على Enigma2 من فلاشة USB أو بطاقة SD.",
+	"The box starts Android at power-on again.": "الجهاز يرجع لتشغيل أندرويد مع الكهرباء.",
 }
 
 
@@ -95,14 +107,15 @@ class BootPartition:
 			return values
 		return self.run(read)
 
-	def set(self, key, value):
+	def store(self, values):
 		def write(root):
 			path = os.path.join(root, "bootconfig.txt")
 			try:
 				lines = open(path).read().splitlines()
 			except OSError:
 				lines = ["# Boot menu of the amlx5m boot system. timeout=0 starts the default slot without menu."]
-			lines = [x for x in lines if not re.match(rf"\s*{key}\s*=", x)] + [f"{key}={value}"]
+			for key, value in values.items():
+				lines = [x for x in lines if not re.match(rf"\s*{key}\s*=", x)] + [f"{key}={value}"]
 			with open(path + ".new", "w") as f:
 				f.write("\n".join(lines) + "\n")
 			os.replace(path + ".new", path)
@@ -119,25 +132,38 @@ class BootPartition:
 		self.run(write, writable=True)
 
 
-class X5MBoot(Screen):
-	skin = """
-	<screen name="X5MBoot" position="center,center" size="1200,640" title="X5M Boot">
-		<widget name="list" position="30,30" size="1140,420" itemHeight="60" font="Regular;30" scrollbarMode="showOnDemand" />
-		<eLabel position="30,470" size="1140,2" backgroundColor="#2bb3bf" />
-		<widget name="status" position="30,490" size="1140,90" font="Regular;26" foregroundColor="#c9d2da" />
-		<widget name="hint" position="30,590" size="1140,36" font="Regular;22" foregroundColor="#8796a3" />
-	</screen>"""
+def autostart(action):
+	"""x5m-autostart: "on", "off" (or "" for status and check on a box it does not know)."""
+	result = subprocess.run([AUTOSTART, action], capture_output=True, text=True, timeout=60)
+	if result.returncode:
+		raise OSError((result.stderr or result.stdout).strip().splitlines()[-1])
+	return result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+
+
+def autostartState():
+	"""True or False, None when this box's U-Boot is not one it can be set on."""
+	try:
+		if autostart("status") == "on":
+			return True
+		autostart("check")
+		return False
+	except (OSError, subprocess.SubprocessError):
+		return None
+
+
+class X5MBoot(X5MScreen):
+	ICON = "boot"
 
 	def __init__(self, session):
-		Screen.__init__(self, session)
-		self.setTitle(_("X5M Boot"))
 		self.boot = BootPartition()
 		self.feed = None
-		self["list"] = MenuList([])
-		self["status"] = Label("")
-		self["hint"] = Label(_("OK: change or start"))
-		self["actions"] = ActionMap(["OkCancelActions"], {"ok": self.ok, "cancel": self.close}, -1)
-		self.onLayoutFinish.append(self.refresh)
+		self.version = "?"
+		self.busy = False
+		self.stored = {"autostart": None, "timeout": 20, "language": "en"}	# as it is on the box
+		self.wanted = dict(self.stored)	# as it is on the screen
+		X5MScreen.__init__(self, session, _("X5M Boot"), "amlx5m")
+		self.skinName = "X5MBootX5M"
+		self.onLayoutFinish.append(self.read)
 
 	# -- state
 
@@ -148,51 +174,122 @@ class X5MBoot(Screen):
 		except Exception:
 			return "?"
 
-	def refresh(self):
+	def read(self):
 		try:
 			settings = self.boot.settings()
 		except Exception as error:
 			self["status"].setText(str(error))
 			settings = {}
-		timeout = int(settings.get("timeout", "20") or 0)
-		language = settings.get("language", "en")
 		self.version = self.installed()
-		update = _("Update to {v}", v=self.feed["version"]) if self.feed else _("Look for an update")
-		self.entries = [
-			("version", f"{_('Installed version')}:  amlx5m {self.version}"),
-			("update", update),
-			("timeout", f"{_('Boot menu')}:  {_('shown for {s} s', s=timeout) if timeout else _('hidden')}"),
-			("language", f"{_('Boot menu language')}:  {_('Arabic') if language == 'ar' else _('English')}"),
-			("recovery", _("Restart into the recovery")),
+		self["subtitle"].setText(f"amlx5m {self.version}")
+		self.stored = {"autostart": autostartState(), "timeout": int(settings.get("timeout", "20") or 0), "language": settings.get("language", "en")}
+		self.wanted = dict(self.stored)
+		self.refresh()
+
+	def rows(self):
+		always, timeout, language = (self.wanted[key] for key in ("autostart", "timeout", "language"))
+		new = self.feed and self.feed["version"]
+		return [
+			("autostart", "autostart", _("Always start Enigma2"), _("USB flash or SD card, also after a power cut"),
+			 _("not available") if always is None else _("on") if always else _("off"), "" if always is None else "choice"),
+			("timeout", "timer", _("Boot menu"), _("How long it waits before the system starts"),
+			 _("{s} seconds", s=timeout) if timeout else _("hidden"), "choice"),
+			("language", "language", _("Boot menu language"), _("Of the menu and the recovery"),
+			 _("Arabic") if language == "ar" else _("English"), "choice"),
+			("update", "update", _("Update to {v}", v=new) if new else _("Look for an update"),
+			 _("The current version stays as the fallback") if new else _("In the X5M feed"), new or self.version, "start"),
+			("recovery", "recovery", _("Restart into the recovery"), _("Repair, slots, remote control, images"), "", "start"),
 		]
-		self.timeout, self.language = timeout, language
-		self["list"].setList([label for code, label in self.entries])
 
-	# -- actions
+	# -- the values
 
-	def ok(self):
-		code = self.entries[self["list"].getSelectedIndex()][0]
-		try:
-			if code == "timeout":
-				nxt = TIMEOUTS[(TIMEOUTS.index(self.timeout) + 1) % len(TIMEOUTS)] if self.timeout in TIMEOUTS else 20
-				self.boot.set("timeout", nxt)
-				self.refresh()
-			elif code == "language":
-				self.boot.set("language", "en" if self.language == "ar" else "ar")
-				self.refresh()
-			elif code == "update":
-				self.update()
-			elif code == "recovery":
-				self.session.openWithCallback(self.recoveryAnswer, MessageBox, _("Restart into the amlx5m recovery?"), MessageBox.TYPE_YESNO)
-		except Exception as error:
-			self["status"].setText(str(error))
+	def step(self, code, direction):
+		wanted = self.wanted
+		if self.busy:
+			return False
+		if code == "autostart" and wanted[code] is not None:
+			wanted[code] = not wanted[code]
+		elif code == "timeout":
+			choices = sorted({*TIMEOUTS, self.stored[code]})
+			wanted[code] = choices[(choices.index(wanted[code]) + direction) % len(choices)]
+		elif code == "language":
+			wanted[code] = "en" if wanted[code] == "ar" else "ar"
+		else:
+			return False
+		if wanted["autostart"] != self.stored["autostart"]:
+			text = _("Green saves it in the start settings of the internal memory. Android and its data are not touched, a copy of the settings is kept.") if wanted["autostart"] else _("Green saves it: the box then starts Android at power-on again.")
+		else:
+			text = _("Save with green.") if self.changed() else ""
+		self["status"].setText(text)
+		return True
+
+	def changed(self):
+		return self.wanted != self.stored
+
+	def store(self):
+		if self.busy:
+			return
+		if not self.changed():
+			self.close()
+			return
+		self.busy = True
+		self["status"].setText(_("Saving…"))
+		self.work(self.write, self.written, self.notWritten, dict(self.stored), dict(self.wanted))
+
+	def write(self, stored, wanted):
+		values = {key: wanted[key] for key in ("timeout", "language") if wanted[key] != stored[key]}
+		if values:
+			self.boot.store(values)
+		if wanted["autostart"] != stored["autostart"]:
+			autostart("on" if wanted["autostart"] else "off")
+		return wanted
+
+	def written(self, wanted):
+		told = wanted["autostart"] != self.stored["autostart"]
+		self.busy = False
+		self.stored = wanted
+		if not told:
+			self.close()
+			return
+		text = _("The box now always starts Enigma2 from the USB flash or SD card.") if wanted["autostart"] else _("The box starts Android at power-on again.")
+		self.session.openWithCallback(lambda *answer: self.close(), MessageBox, text, MessageBox.TYPE_INFO, timeout=8)
+
+	def notWritten(self, error):
+		self.busy = False
+		self.read()	# what is on the box now
+		self.failed(error, "Not saved: {e}")
+
+	def leave(self):
+		if not self.busy:	# saving or installing: it ends first
+			X5MScreen.leave(self)
+
+	def ask(self):
+		if not self.busy:
+			X5MScreen.ask(self)
+
+	# -- update and recovery
+
+	def begin(self, code):
+		if self.busy:
+			return True
+		if code == "update":
+			self.lookForUpdate()
+		elif code == "recovery":
+			self.session.openWithCallback(self.recoveryAnswer, MessageBox, _("Restart into the amlx5m recovery?"), MessageBox.TYPE_YESNO)
+		else:
+			return False
+		return True
 
 	def recoveryAnswer(self, yes):
 		if yes:
-			self.boot.startRecovery()
+			try:
+				self.boot.startRecovery()
+			except Exception as error:
+				self["status"].setText(str(error))
+				return
 			self.session.open(TryQuitMainloop, 2)
 
-	def update(self):
+	def lookForUpdate(self):
 		from amlx5m import update
 		if self.feed and update.versionKey(self.feed["version"]) > update.versionKey(self.version):
 			self.session.openWithCallback(self.installAnswer, MessageBox,
@@ -200,7 +297,7 @@ class X5MBoot(Screen):
 			                              MessageBox.TYPE_YESNO)
 			return
 		self["status"].setText(_("Looking in the X5M feed…"))
-		deferToThread(self.readFeed).addCallbacks(self.feedRead, self.failed, errbackArgs=("The feed cannot be read: {e}",))
+		self.work(self.readFeed, self.feedRead, lambda error: self.failed(error, "The feed cannot be read: {e}"))
 
 	def readFeed(self):
 		from amlx5m import update
@@ -222,7 +319,8 @@ class X5MBoot(Screen):
 		if not yes:
 			return
 		self["status"].setText(_("Installing amlx5m {v}… do not switch the box off.", v=self.feed["version"]))
-		deferToThread(self.install).addCallbacks(self.installed_, self.failed, errbackArgs=("Not installed: {e}",))
+		self.busy = True
+		self.work(self.install, self.installDone, self.notInstalled)
 
 	def install(self):
 		result = subprocess.run(["/usr/bin/amlx5m-update", "--feed"], capture_output=True, text=True, timeout=600)
@@ -230,9 +328,16 @@ class X5MBoot(Screen):
 			raise OSError((result.stderr or result.stdout).strip().splitlines()[-1])
 		return result.stdout
 
-	def installed_(self, output):
+	def notInstalled(self, error):
+		self.busy = False
+		self.failed(error, "Not installed: {e}")
+
+	def installDone(self, output):
 		version = self.feed["version"]
 		self.feed = None
+		self.busy = False
+		self.version = self.installed()
+		self["subtitle"].setText(f"amlx5m {self.version}")
 		self.refresh()
 		self["status"].setText(output.strip().splitlines()[-1] if output.strip() else "")
 		self.session.openWithCallback(self.restartAnswer, MessageBox, _("amlx5m {v} is installed. Restart now?", v=version), MessageBox.TYPE_YESNO)
@@ -241,8 +346,8 @@ class X5MBoot(Screen):
 		if yes:
 			self.session.open(TryQuitMainloop, 2)
 
-	def failed(self, failure, template):
-		self["status"].setText(_(template, e=str(failure.value)[:120]))
+	def failed(self, error, template):
+		self["status"].setText(_(template, e=str(error)[:120]))
 
 
 def main(session, **kwargs):
@@ -257,5 +362,5 @@ def menu(menuid, **kwargs):
 
 def Plugins(**kwargs):
 	return [PluginDescriptor(name=_("X5M Boot"), description=_("amlx5m boot system: version, update, boot menu"),
-	                         where=PluginDescriptor.WHERE_PLUGINMENU, icon="plugin.png", fnc=main),
+	                         where=PluginDescriptor.WHERE_PLUGINMENU, icon=pluginIcon(), fnc=main),
 	        PluginDescriptor(name=_("X5M Boot"), where=PluginDescriptor.WHERE_MENU, fnc=menu)]

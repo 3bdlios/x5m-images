@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+# Restart of the box (runlevel 6). The vendor U-Boot starts Android after a plain restart;
+# "reboot update" makes it run aml_autoscript of the boot medium again (amlx5m).
+#   x5m-reboot-prepare (S35, file systems mounted): Android when Enigma2 chose it
+#   (STARTUP is STARTUP_ANDROID; the next start of amlx5m goes back to the last slot),
+#   amlx5m otherwise.
+#   x5m-reboot (S89, after umountfs): the restart for amlx5m.
+state=/dev/.x5m-reboot
+case "${1:-}" in start|stop) ;; *) exit 0 ;; esac
+case "${0##*/}" in
+*prepare*)
+	target=amlx5m
+	boot=/dev/block/by-name/bootoptions
+	if [ -b "$boot" ]; then
+		dir=/run/x5m-reboot.$$
+		mkdir -p "$dir"
+		if mount -t vfat "$boot" "$dir" 2>/dev/null; then
+			now=$(tr -s ' \t\r\n' ' ' < "$dir/STARTUP" 2>/dev/null)
+			android=$(tr -s ' \t\r\n' ' ' < "$dir/STARTUP_ANDROID" 2>/dev/null)
+			if [ -n "$android" ] && [ "$now" = "$android" ]; then
+				target=android
+				[ -s "$dir/cmdline.txt" ] && cp "$dir/cmdline.txt" "$dir/STARTUP"
+			fi
+			umount "$dir"
+		fi
+		rmdir "$dir"
+	fi
+	echo "$target" > "$state"
+	;;
+*)
+	[ "$(cat "$state" 2>/dev/null)" = android ] && exit 0
+	sync
+	echo "x5m: restart into amlx5m"
+	python3 -c 'import ctypes; ctypes.CDLL(None).syscall(ctypes.c_long(142), ctypes.c_ulong(0xfee1dead), ctypes.c_ulong(672274793), ctypes.c_ulong(0xa1b2c3d4), ctypes.c_char_p(b"update"))'
+	;;
+esac
+exit 0

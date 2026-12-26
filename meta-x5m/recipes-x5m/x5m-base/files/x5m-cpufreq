@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M. Copyright 2026 FARES3NZI.
+# CPU clock: schedutil (lower load and heat than the vendor default).
+case "${1:-start}" in
+start)
+	for p in /sys/devices/system/cpu/cpufreq/policy*; do
+		case " $(cat "$p/scaling_available_governors" 2>/dev/null) " in
+		*" schedutil "*) echo schedutil > "$p/scaling_governor" ;;
+		esac
+	done
+	;;
+esac
+exit 0

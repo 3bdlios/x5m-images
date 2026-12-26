@@ -1,0 +1,92 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides: x5m-hdd
+# Required-Start: $local_fs udev
+# Default-Start: S
+# Default-Stop:
+# Short-Description: Media disk (partition 4, ext4 "hdd") on the boot USB/SD
+### END INIT INFO
+# First start: the free space after the slot partition of the boot USB/SD card
+# becomes partition 4, ext4 label "hdd": recordings, timeshift and picons of every
+# slot. The initramfs keeps it out of the ignore list and maps it to /media/hdd.
+# Nothing happens if partition 4 exists (also an AMLX4BACK backup partition) or
+# less than 2 GB are free.
+LABEL=hdd
+MIN=$((2 * 1024 * 1024 * 2)) # sectors, 2 GB
+
+log() { echo "x5m-hdd: $*"; echo "x5m-hdd: $*" > /dev/kmsg 2>/dev/null; }
+
+case "${1:-start}" in start) ;; *) exit 0 ;; esac
+[ "$(uname -r)" = 5.15.196 ] || exit 0
+root=$(awk '$2 == "/" && $1 ~ "^/dev/" { print $1 }' /proc/mounts | tail -1)
+[ -n "$root" ] || exit 0
+part=$(readlink -f "/sys/class/block/${root##*/}")
+disk=${part%/*}
+d=${disk##*/}
+[ "$(cat "$part/partition" 2>/dev/null)" = 3 ] || exit 0
+[ -e "/dev/${d}boot0" ] && exit 0 # never the internal eMMC
+for p in "$disk"/*/partition; do
+	[ "$(cat "$p")" = 4 ] && exit 0
+done
+start=$(( ($(cat "$part/start") + $(cat "$part/size") + 2047) / 2048 * 2048 ))
+end=$(cat "$disk/size")
+size=$(( (end - start) / 2048 * 2048 ))
+[ "$size" -ge "$MIN" ] || exit 0
+
+log "creating /dev/${d}4: $((size / 2048)) MiB"
+# The disk is in use (root is on it): without --no-reread sfdisk writes nothing.
+echo "start=$start, size=$size, type=83" | sfdisk --no-reread --no-tell-kernel --wipe never --wipe-partitions never --append "/dev/$d" >/dev/null 2>&1
+if ! sfdisk -d "/dev/$d" 2>/dev/null | grep -q "start= *$start,"; then
+	log "partition table of /dev/$d not written"
+	exit 1
+fi
+# The kernel learns about the new partition with BLKPG (no partx in the slots).
+dev=
+for i in $(seq 1 50); do
+	for p in "$disk"/*/partition; do
+		[ "$(cat "$p")" = 4 ] && dev=/dev/$(basename "${p%/partition}")
+	done
+	[ -n "$dev" ] && break
+	[ "$i" = 3 ] && python3 - "/dev/$d" "$start" "$size" <<'PY'
+import ctypes, fcntl, os, struct, sys
+disk, start, size = sys.argv[1], int(sys.argv[2]) * 512, int(sys.argv[3]) * 512
+part = struct.pack("qqi64s64s4x", start, size, 4, b"", b"")  # struct blkpg_partition
+buf = ctypes.create_string_buffer(part, len(part))
+arg = struct.pack("iiiP", 1, 0, len(part), ctypes.addressof(buf))  # BLKPG_ADD_PARTITION
+fd = os.open(disk, os.O_RDONLY)
+fcntl.ioctl(fd, 0x1269, arg)
+PY
+	sleep 0.1
+done
+[ -n "$dev" ] && [ -b "$dev" ] || { log "partition 4 did not appear"; exit 1; }
+# Never format a media disk that is already there (a partition table written again).
+if [ "$(blkid -p -s LABEL -o value "$dev" 2>/dev/null)" = "$LABEL" ]; then
+	log "$dev already has an ext4 $LABEL: kept"
+else
+	mkfs.ext4 -q -F -L "$LABEL" -m 0 -T big "$dev" || { log "mkfs failed"; exit 1; }
+fi
+uuid=$(blkid -p -s UUID -o value "$dev")
+known=/etc/udev/known_devices
+grep -qs "^$uuid:" "$known" || echo "$uuid:/media/hdd" >> "$known"
+# The ignore list of this start still names the whole disk: write it as the
+# initramfs does from now on, then let udev mount the new partition.
+for n in 1 2 3; do
+	for p in "$disk"/*; do
+		[ "$(cat "$p/partition" 2>/dev/null)" = "$n" ] && echo "/dev/${p##*/}"
+	done
+done > /etc/udev/mount.ignorelist.d/amlx5m-system
+udevadm trigger --action=add "/sys/class/block/${dev##*/}"
+udevadm settle -t 10
+for i in $(seq 1 30); do
+	mountpoint -q /media/hdd && break
+	sleep 0.5
+done
+# With Enigma2 running mount.sh only notifies it: mount directly then.
+mountpoint -q /media/hdd || { mkdir -p /media/hdd; mount "$dev" /media/hdd; }
+if mountpoint -q /media/hdd; then
+	mkdir -p /media/hdd/movie
+	log "$dev mounted on /media/hdd"
+else
+	log "$dev made, mounted after the next start"
+fi
+exit 0

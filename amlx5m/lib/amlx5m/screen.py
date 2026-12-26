@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # amlx5m: boot system for S905X5M boxes. Copyright 2026 FARES3NZI.
 """The amlx5m screen: a 1280x720 canvas shown through KMS, scaled to any output mode."""
+import os
+import signal
+import time
+
 from . import drm, gfx
 
 WIDTH, HEIGHT = 1280, 720
@@ -31,6 +35,7 @@ class Screen:
 		self.shown = False
 		self.how = None
 		self.model = "X5M"
+		self.starting = False  # the start screen of a slot is shown
 
 	@property
 	def modeName(self):
@@ -48,6 +53,25 @@ class Screen:
 		elif self.out.flip(fb, WIDTH, HEIGHT):
 			self.log("screen: flip failed")
 		self.page ^= 1
+
+	def hold(self, seconds=120):
+		"""Keeps the picture on screen after this program ended: a small process holds the
+		display's file (the kernel frees the picture with it) until Enigma2 shows its own."""
+		if os.fork():
+			return
+		try:
+			os.setsid()
+			os.chdir("/")
+			signal.signal(signal.SIGHUP, signal.SIG_IGN)
+			null = os.open("/dev/null", os.O_RDWR)
+			for fd in (0, 1, 2):
+				os.dup2(null, fd)
+			mine = [fb for fb, _, _, _ in self.buffers]
+			end = time.monotonic() + seconds
+			while time.monotonic() < end and self.out.shownBuffer() in mine:
+				time.sleep(0.1)
+		finally:
+			os._exit(0)
 
 	def close(self):
 		for fb, handle, _, memory in self.buffers:

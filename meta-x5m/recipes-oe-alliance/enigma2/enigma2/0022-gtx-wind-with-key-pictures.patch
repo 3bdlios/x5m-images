@@ -1,0 +1,496 @@
+From: FARES3NZI
+Subject: [PATCH] GTX_DVB_AV: fast forward and rewind of recordings and timeshift
+
+The frame input of the video decoder has no fast forward of its own: 2x to 8x
+stopped the picture, 16x read the file to its end at once and rewind stayed on
+one place. Send single key pictures at the speed of the winding, let the decoder
+and the display show each one at once, and take the position from them.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Pending
+
+diff -ru a/lib/dvb/decoder.cpp b/lib/dvb/decoder.cpp
+--- a/lib/dvb/decoder.cpp	2026-12-24 21:30:17.962179259 +0300
++++ b/lib/dvb/decoder.cpp	2026-12-24 21:30:17.962179259 +0300
+@@ -952,6 +952,13 @@
+ 
+ int eDVBVideo::setFastForward(int skip)
+ {
++#ifdef GTX_DVB_AV
++	if (m_fd < 0 && m_dev == 0 && m_sw_demux)
++	{
++		m_sw_demux->setTrickMode(skip > 0);
++		return 0;
++	}
++#endif
+ 	if (m_fd >= 0)
+ 	{
+ #ifdef DREAMNEXTGEN
+diff -ru a/lib/dvb/dvb.cpp b/lib/dvb/dvb.cpp
+--- a/lib/dvb/dvb.cpp	2026-12-24 21:30:17.782181852 +0300
++++ b/lib/dvb/dvb.cpp	2026-12-24 21:30:17.934179662 +0300
+@@ -2030,6 +2030,8 @@
+ 	{}
+ #ifdef GTX_DVB_AV
+ 	void enablePcrPacing() { m_pace_pcr = true; }
++	/* speed of winding, negative = backward, 0 = off */
++	void setWindRate(int rate) { m_wind_rate = rate; m_wind_restart = true; }
+ #endif
+ 	void setIFrameSearch(int enabled) { m_iframe_search = enabled; m_iframe_state = 0; }
+ 
+@@ -2046,6 +2048,10 @@
+ 	int m_parity;
+ #ifdef GTX_DVB_AV
+ 	void paceByPcr(const unsigned char *data, int len);
++	void paceWinding(const unsigned char *data, int len, int rate);
++	std::atomic<int> m_wind_rate{0};
++	std::atomic<bool> m_wind_restart{true};
++	int64_t m_wind_first_pts = 0, m_wind_last = 0, m_wind_base_ns = 0;
+ 	bool m_pace_pcr = false;
+ 	int m_clock_pid = -1;
+ 	int64_t m_last_pcr = -1, m_deadline_ns = 0, m_last_seen_ns = 0;
+@@ -2104,10 +2110,65 @@
+ }
+ #endif
+ 
++#ifdef GTX_DVB_AV
++// Winding sends single key pictures. Hold each one back until its time in the
++// recording is reached at the speed of the winding.
++void eDVBChannelFilePush::paceWinding(const unsigned char *data, int len, int rate)
++{
++	constexpr int64_t second = 1000000000LL, wrap = 1LL << 33;
++	int64_t pts = -1;
++	for (int offset = 0; pts < 0 && offset + m_packet_size <= len; offset += m_packet_size)
++	{
++		const auto *p = data + offset + m_packet_size - 188;
++		if (p[0] != 0x47 || !(p[1] & 0x40) || !(p[3] & 0x10))
++			continue;
++		const int start = 4 + ((p[3] & 0x20) ? 1 + p[4] : 0);
++		if (start + 14 > 188)
++			continue;
++		const auto *h = p + start;
++		if (!h[0] && !h[1] && h[2] == 1 && (h[3] & 0xf0) == 0xe0 && (h[7] & 0x80))
++			pts = (int64_t(h[9] & 0x0e) << 29) | (h[10] << 22) | ((h[11] & 0xfe) << 14) | (h[12] << 7) | (h[13] >> 1);
++	}
++	if (pts < 0)
++		return;
++	timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	const int64_t now = ts.tv_sec * second + ts.tv_nsec;
++	const int speed = abs(rate);
++	int64_t gone = (rate > 0 ? pts - m_wind_first_pts : m_wind_first_pts - pts) & (wrap - 1);
++	if (gone > wrap / 2)
++		gone -= wrap;
++	int64_t deadline = m_wind_base_ns + gone * second / 90000 / speed;
++	// Start again after a seek, a jump of the PTS or a late disk.
++	if (m_wind_restart.exchange(false) || gone < -90000 || gone - m_wind_last > 270000LL * speed || now - deadline > second / 2)
++	{
++		m_wind_first_pts = pts;
++		m_wind_base_ns = now;
++		m_wind_last = 0;
++		return;
++	}
++	if (gone <= m_wind_last) // second field or next picture
++		return;
++	m_wind_last = gone;
++	// Short steps, a signal between the check and the sleep would be lost.
++	while (!interrupted())
++	{
++		clock_gettime(CLOCK_MONOTONIC, &ts);
++		const int64_t left = deadline - (ts.tv_sec * second + ts.tv_nsec);
++		if (left <= 0)
++			break;
++		const timespec step = {0, static_cast<long>(std::min<int64_t>(left, second / 20))};
++		nanosleep(&step, nullptr);
++	}
++}
++#endif
++
+ void eDVBChannelFilePush::filterRecordData(const unsigned char *_data, int len)
+ {
+ #ifdef GTX_DVB_AV
+-	if (m_pace_pcr)
++	if (const int rate = m_wind_rate)
++		paceWinding(_data, len, rate);
++	else if (m_pace_pcr)
+ 		paceByPcr(_data, len);
+ #endif
+ 	if (m_parity_switch_delay)
+@@ -2309,7 +2370,18 @@
+ 			m_cue->m_seek_requests.push_back(std::pair<int, pts_t>(1, 0)); /* resync */
+ 			m_cue->m_lock.Unlock();
+ 			eRdLocker l(m_cue->m_lock);
++#ifdef GTX_DVB_AV
++			m_wind_start = m_wind_end = -1;
++			m_skipmode_frames = m_cue->m_skipmode_ratio / 90000;
++			m_skipmode_m = m_skipmode_frames; /* only its sign is used */
++			m_skipmode_n = m_skipmode_frames ? 512*1024 : 0;
++			m_skipmode_frames_remainder = 0;
++			m_pvr_thread->setWindRate(m_skipmode_frames);
++			eDebug("[eDVBChannel] wind at %dx", m_skipmode_frames);
++			if (false)
++#else
+ 			if (m_cue->m_skipmode_ratio)
++#endif
+ 			{
+ 				m_tstools_lock.lock();
+ 				int bitrate = m_tstools.calcBitrate(); /* in bits/s */
+@@ -2336,11 +2408,14 @@
+ 					eWarning("[eDVBChannel] something is wrong with this cueSheetEvent calculation");
+ 					m_skipmode_frames = m_skipmode_n = m_skipmode_m = 0;
+ 				}
+-			} else
++			}
++#ifndef GTX_DVB_AV
++			else
+ 			{
+ 				eDebug("[eDVBChannel] skipmode ratio is 0, normal play");
+ 				m_skipmode_frames = m_skipmode_n = m_skipmode_m = 0;
+ 			}
++#endif
+ 		}
+ 		m_pvr_thread->setIFrameSearch(m_skipmode_n != 0);
+ 		if (m_cue->m_skipmode_ratio != 0)
+@@ -2396,6 +2471,70 @@
+ 	return max;
+ }
+ 
++#ifdef GTX_DVB_AV
++/* Winding: the span of the next key picture, forward or backward. The faster, the more are left out. */
++void eDVBChannel::windToPicture(off_t &offset, unsigned int &size, int blocksize, int &sof)
++{
++	const bool backward = m_skipmode_m < 0;
++	const int pictures = abs(m_skipmode_m) * 4;
++	eSingleLocker l(m_tstools_lock);
++	if (!m_tstools.hasStructure())
++	{
++		/* No index: read a part of the file that should hold a key picture, the frame input
++		   leaves out the rest. */
++		const long long step = std::max<long long>(m_tstools.calcBitrate() / 8LL * abs(m_skipmode_m) / 8, size);
++		if (m_wind_start >= 0)
++			offset = align(m_wind_start + (backward ? -step : step), blocksize);
++		m_wind_start = offset;
++	}
++	else
++	{
++		off_t pos = m_wind_start < 0 ? offset : backward ? m_wind_start : m_wind_end;
++		size_t len = 0;
++		bool found = false;
++		for (int moved = 0; moved < pictures;)
++		{
++			off_t next = pos;
++			size_t next_len = 0;
++			int direction = backward ? -1 : 0;
++			if (m_tstools.findFrame(next, next_len, direction))
++				break;
++			found = true;
++			len = next_len;
++			m_wind_start = next;
++			m_wind_end = next + next_len;
++			moved += std::max(abs(direction), 1);
++			pos = backward ? m_wind_start : m_wind_end;
++		}
++		if (found)
++		{
++			/* the second field of an interlaced picture, and the packet that ends the last one */
++			off_t end = m_wind_start + len;
++			m_tstools.nextH264Picture(end);
++			offset = align(m_wind_start, blocksize);
++			size = align(end, blocksize) + blocksize - offset;
++			return;
++		}
++		if (!backward)
++		{
++			/* the end of the recording */
++			if (m_source && m_source->length() > 0)
++				offset = align(m_source->length(), blocksize);
++			return;
++		}
++		offset = -1;
++	}
++	if (backward && offset < 0)
++	{
++		eDebug("[eDVBChannel] reached SOF");
++		offset = 0;
++		m_wind_start = m_wind_end = -1;
++		m_skipmode_m = 0;
++		sof = 1;
++	}
++}
++#endif
++
+ 	/* remember, this gets called from another thread. */
+ void eDVBChannel::getNextSourceSpan(off_t current_offset, size_t bytes_read, off_t &start, size_t &size, int blocksize, int &sof)
+ {
+@@ -2416,6 +2555,7 @@
+ 	}
+ 
+ 	//eDebug("[eDVBChannel] getNextSourceSpan, current offset is %08llx, m_skipmode_m = %d!", current_offset, m_skipmode_m);
++#ifndef GTX_DVB_AV
+ 	int frame_skip_success = 0;
+ 
+ 	if (m_skipmode_m)
+@@ -2465,6 +2605,7 @@
+ 			}
+ 		}
+ 	}
++#endif
+ 
+ 	m_cue->m_lock.RdLock();
+ 
+@@ -2587,6 +2728,9 @@
+ 
+ 		eDebug("[eDVBChannel] ok, resolved skip (rel: %d, diff %lld), now at %16jx", relative, pts, (intmax_t)offset);
+ 		current_offset = align(offset, blocksize); /* in case tstools return non-aligned offset */
++#ifdef GTX_DVB_AV
++		m_wind_start = m_wind_end = -1;
++#endif
+ 
+ 		/* The pts->offset resolution above is approximate (no dense access points exist for
+ 		   these timeshift files) and has no way of knowing whether the requested pts actually
+@@ -2614,6 +2758,19 @@
+ 
+ 	m_cue->m_lock.Unlock();
+ 
++#ifdef GTX_DVB_AV
++	if (m_skipmode_m)
++	{
++		windToPicture(current_offset, max, blocksize, sof);
++		if (sof)
++		{
++			start = current_offset;
++			size = max;
++			return;
++		}
++	}
++#endif
++
+ 	for (std::list<std::pair<off_t, off_t> >::const_iterator i(m_source_span.begin()); i != m_source_span.end(); ++i)
+ 	{
+ 		if (current_offset >= i->first)
+diff -ru a/lib/dvb/dvb.h b/lib/dvb/dvb.h
+--- a/lib/dvb/dvb.h	2026-12-24 21:30:17.950179432 +0300
++++ b/lib/dvb/dvb.h	2026-12-24 21:30:17.950179432 +0300
+@@ -362,6 +362,11 @@
+ 	void cueSheetEvent(int event);
+ 	ePtr<eConnection> m_conn_cueSheetEvent;
+ 	int m_skipmode_m, m_skipmode_n, m_skipmode_frames, m_skipmode_frames_remainder;
++#ifdef GTX_DVB_AV
++	/* winding: the last key picture and its end, -1 = none yet */
++	off_t m_wind_start = -1, m_wind_end = -1;
++	void windToPicture(off_t &offset, unsigned int &size, int blocksize, int &sof);
++#endif
+ 
+ 	std::list<std::pair<off_t, off_t> > m_source_span;
+ 	void getNextSourceSpan(off_t current_offset, size_t bytes_read, off_t &start, size_t &size, int blocksize, int &sof);
+diff -ru a/lib/dvb/filepush.h b/lib/dvb/filepush.h
+--- a/lib/dvb/filepush.h	2026-12-24 21:30:17.966179202 +0300
++++ b/lib/dvb/filepush.h	2026-12-24 21:30:17.966179202 +0300
+@@ -62,6 +62,7 @@
+ 	void sendEvent(int evt);
+ protected:
+ 	virtual void filterRecordData(const unsigned char *data, int len);
++	bool interrupted() const { return m_stop != 0; }
+ private:
+ 	int prio_class;
+ 	int prio;
+diff -ru a/lib/dvb/tstools.cpp b/lib/dvb/tstools.cpp
+--- a/lib/dvb/tstools.cpp	2026-12-24 21:30:17.954179375 +0300
++++ b/lib/dvb/tstools.cpp	2026-12-24 21:30:17.958179317 +0300
+@@ -1130,6 +1130,17 @@
+ 	return 0;
+ }
+ 
++int eDVBTSTools::nextH264Picture(off_t &offset)
++{
++	off_t pos = offset;
++	unsigned long long data;
++	if (!m_streaminfo.hasStructure() || m_streaminfo.getStructureEntryFirst(pos, data) != 0 || (data & 0xff) != 0x09 ||
++		m_streaminfo.getStructureEntryNext(pos, data, 1) != 0 || (data & 0xff) != 0x09)
++		return -1;
++	offset = pos;
++	return 0;
++}
++
+ void eDVBTSTools::PMTready(int error)
+ {
+ 	if (!error)
+diff -ru a/lib/dvb/tstools.h b/lib/dvb/tstools.h
+--- a/lib/dvb/tstools.h	2026-12-24 21:30:17.942179547 +0300
++++ b/lib/dvb/tstools.h	2026-12-24 21:30:17.946179490 +0300
+@@ -74,6 +74,9 @@
+ 	number of frames skipped. */
+ 	int findFrame(off_t &offset, size_t &len, int &direction, int frame_types = frametypeI);
+ 	int findNextPicture(off_t &offset, size_t &len, int &distance, int frame_types = frametypeAll);
++	bool hasStructure() { return m_streaminfo.hasStructure(); }
++	/* offset: an H.264 picture in, the picture after it out. Returns -1 for other codecs and at the end. */
++	int nextH264Picture(off_t &offset);
+ 
+ 	/* Retrieve PMT. Returns 0 on success. */
+ 	int findPMT(eDVBPMTParser::program &program);
+diff -ru a/lib/dvb/videoswdemux.cpp b/lib/dvb/videoswdemux.cpp
+--- a/lib/dvb/videoswdemux.cpp	2026-12-24 21:30:17.774181967 +0300
++++ b/lib/dvb/videoswdemux.cpp	2026-12-24 21:30:17.774181967 +0300
+@@ -51,6 +51,9 @@
+ 
+ eDVBVideoSwDemux::~eDVBVideoSwDemux()
+ {
++#ifdef GTX_DVB_AV
++	setTrickMode(false);
++#endif
+ 	stop();
+ }
+ 
+@@ -158,6 +161,11 @@
+ 	/* memory input after VIDEO_PLAY (as DreamOS) */
+ 	if (::ioctl(m_fd_video, VIDEO_SELECT_SOURCE, VIDEO_SOURCE_MEMORY) < 0)
+ 		eDebug("[eDVBVideoSwDemux] VIDEO_SELECT_SOURCE failed: %m");
++#ifdef GTX_DVB_AV
++	m_trick_follow = 0;
++	if (m_trick)
++		applyTrickMode(true);
++#endif
+ 	m_stop = false;
+ 	run();
+ 	eDebug("[eDVBVideoSwDemux] video PID %04x started", pid);
+@@ -171,8 +179,43 @@
+ 		eWarning("[eDVBVideoSwDemux] failed to reopen frame input on seek");
+ }
+ 
++void eDVBVideoSwDemux::applyTrickMode(bool on)
++{
++	/* TRICKMODE_I or TRICKMODE_NONE: the decoder outputs key pictures without
++	 * waiting for the pictures between them ... */
++	if (m_fd_video >= 0 && !setFrameCommand(m_fd_video, 0x112, on ? 1 : 0))
++		eDebug("[eDVBVideoSwDemux] trick mode %d failed: %m", on);
++	/* ... and the display shows them without waiting for the clock */
++	int fd = ::open("/dev/amvideo", O_RDWR | O_CLOEXEC);
++	if (fd < 0)
++	{
++		eWarning("[eDVBVideoSwDemux] open amvideo: %m");
++		return;
++	}
++	if (::ioctl(fd, _IOW('S', 0x12, int), on ? 1UL : 0UL) < 0)
++		eWarning("[eDVBVideoSwDemux] AMSTREAM_IOC_TRICKMODE: %m");
++	::close(fd);
++}
++
++void eDVBVideoSwDemux::setTrickMode(bool on)
++{
++	if (!m_native_frame || m_pip || m_trick == on)
++		return;
++	m_trick_last = m_trick_shown = -1;
++	m_trick = on;
++	applyTrickMode(on);
++}
++
+ int eDVBVideoSwDemux::getFrameInputPTS(pts_t &now) const
+ {
++	if (m_trick)
++	{
++		const int64_t shown = m_trick_shown.load();
++		if (shown < 0)
++			return -1;
++		now = shown;
++		return 0;
++	}
+ 	const int64_t submitted = m_submitted_pts.load();
+ 	if (submitted < 0)
+ 		return -1;
+@@ -278,6 +321,11 @@
+ 		 * descrambler without a key, overflows): it is left out */
+ 		int cc = packet[3] & 0x0f;
+ 		bool discontinuity = (afc & 2) && packet[4] && (packet[5] & 0x80);
++#ifdef GTX_DVB_AV
++		/* winding: every key picture starts at another place of the file */
++		if (m_trick && (packet[1] & 0x40))
++			discontinuity = true;
++#endif
+ 		if (m_cc >= 0 && !discontinuity)
+ 		{
+ 			if (cc == m_cc)
+@@ -332,6 +380,24 @@
+ 
+ 	const uint8_t *es = &m_pes[header];
+ 	size_t left = m_pes.size() - header;
++#ifdef GTX_DVB_AV
++	if (m_trick)
++	{
++		if (entryPoint(es, left))
++		{
++			m_trick_follow = m_codec == H264 ? 1 : 0;
++			if (frame.pts >= 0)
++			{
++				const int64_t last = m_trick_last.exchange(frame.pts);
++				m_trick_shown = last >= 0 ? last : frame.pts;
++			}
++		}
++		else if (m_trick_follow > 0)
++			--m_trick_follow;
++		else
++			return;
++	}
++#endif
+ 	/* the decoder starts with an entry point, not in the middle of a GOP;
+ 	 * the mosaic driver waits for it itself and takes the clock of the
+ 	 * service from the frames before, ahead of the audio */
+diff -ru a/lib/dvb/videoswdemux.h b/lib/dvb/videoswdemux.h
+--- a/lib/dvb/videoswdemux.h	2026-12-24 21:30:17.970179144 +0300
++++ b/lib/dvb/videoswdemux.h	2026-12-24 21:30:17.970179144 +0300
+@@ -32,6 +32,9 @@
+ 	eDVBVideoSwDemux(eDVBDemux *demux, bool pip);
+ 	void flushFrameInput();
+ 	int getFrameInputPTS(pts_t &now) const;
++	/* winding: the file reader sends single key pictures at the right time,
++	 * the decoder shows every one of them at once */
++	void setTrickMode(bool on);
+ #endif
+ 
+ private:
+@@ -71,6 +74,12 @@
+ 	bool m_pip = false;
+ 	bool m_native_frame = false;
+ 	std::atomic<int64_t> m_submitted_pts{-1};
++	void applyTrickMode(bool on);
++	std::atomic<bool> m_trick{false};
++	/* pictures to pass on after a key picture (its second field) */
++	int m_trick_follow = 0;
++	/* the last two key pictures; the decoder shows one when the next arrives */
++	std::atomic<int64_t> m_trick_last{-1}, m_trick_shown{-1};
+ #endif
+ 	std::vector<uint8_t> m_partial;
+ 	std::vector<uint8_t> m_pes;
+diff -ru a/lib/service/servicedvb.cpp b/lib/service/servicedvb.cpp
+--- a/lib/service/servicedvb.cpp	2026-12-24 21:30:17.974179087 +0300
++++ b/lib/service/servicedvb.cpp	2026-12-24 21:30:17.974179087 +0300
+@@ -2380,6 +2380,13 @@
+ 	{
+ 		skipmode = ratio;
+ 		ffratio = 1;
++#ifdef GTX_DVB_AV
++	/* the frame input has no fast forward of its own */
++	} else if (ratio > 1)
++	{
++		skipmode = ratio;
++		ffratio = 1;
++#endif
+ 	} else if (ratio > 0)
+ 	{
+ 		skipmode = 0;
+@@ -2422,6 +2429,7 @@
+ 		if (m_cue)
+ 		{
+ 			long long _skipmode = skipmode;
++#ifndef GTX_DVB_AV /* the pictures are timed by their PTS there */
+ 			if ((m_current_video_pid_type == eDVBServicePMTHandler::videoStream::vtH265_HEVC))
+ 			{
+ 				if (ratio < 0)
+@@ -2429,6 +2437,7 @@
+ 				else
+ 					_skipmode = skipmode * 4;
+ 			}
++#endif
+ 			m_cue->setSkipmode(_skipmode * 90000); /* convert to 90000 per second */
+ 		}
+ 	}

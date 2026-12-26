@@ -733,8 +733,6 @@ static const struct of_device_id x5m_display_ids[] = {
 	{ .compatible = "x5m,fd650", .data = &x5m_fd650 },
 	{ .compatible = "x5m,ht1628", .data = &x5m_ht1628 },
 	{ .compatible = "x5m,aip1944", .data = &x5m_aip1944 },
-	{ .compatible = "oe-alliance,amlx3sd-fd650", .data = &x5m_fd650 },
-	{ .compatible = "oe-alliance,amlx3sd-ht1628", .data = &x5m_ht1628 },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, x5m_display_ids);

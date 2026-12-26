@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# X5M: audio plugins open the first output of the sound card (hw:0,0). That one (TDM-A) is not
+# wired to HDMI here, TDM-C is. Let its device node lead to TDM-C. Copyright 2026 FARES3NZI.
+S=/sys/class/sound; P=/proc/asound/card0
+grep -q '^id: TDM-A' $P/pcm0p/info 2>/dev/null || exit 0
+for i in $P/pcm[1-9]p/info; do
+	grep -q '^id: TDM-C' $i || continue
+	n=${i%p/info}; n=${n##*pcm}
+	dev=$(cat $S/pcmC0D${n}p/dev) || exit 1
+	rm -f /dev/snd/pcmC0D0p.x5m
+	mknod -m 660 /dev/snd/pcmC0D0p.x5m c ${dev%:*} ${dev#*:} && mv -f /dev/snd/pcmC0D0p.x5m /dev/snd/pcmC0D0p
+	exit
+done

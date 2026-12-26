@@ -1,0 +1,14 @@
+--- a/lib/gdi/gfbdc.cpp
++++ b/lib/gdi/gfbdc.cpp
+@@ -429,7 +429,10 @@
+ 	fb->SetMode(xres, yres, bpp);
+ 
+ 	unsigned char *base_addr = fb->lfb;
+-	unsigned long base_phys = fb->getPhysAddr();
++	/* X5M: fbdev physical addresses use the 32-bit unsigned ABI.
++	 * Avoid sign-extending addresses above 2 GiB into the GE2D registry.
++	 * Copyright © 2026 FARES3NZI (compatibility fix). */
++	unsigned long base_phys = static_cast<unsigned long>(static_cast<unsigned int>(fb->getPhysAddr()));
+ 
+ 	surface.x = xres;
+ 	surface.y = yres;

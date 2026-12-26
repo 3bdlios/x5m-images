@@ -1,0 +1,59 @@
+gtx-hdmimode: a colour format that fits the mode
+
+Copyright 2026 FARES3NZI (this change).
+Upstream-Status: Pending
+---
+--- a/gtx-hdmimode.c
++++ b/gtx-hdmimode.c
+@@ -59,6 +59,42 @@
+ 	return valid;
+ }
+ 
++#ifndef HDMITX_ATTR
++#define HDMITX_ATTR "/sys/class/amhdmitx/amhdmitx0/attr"
++#endif
++
++/* "Automatic" keeps the colour format U-Boot was set to in Android ("444,10bit"), for every mode.
++ * 2160p50/60 has no room for some of them, and the screen stays black. Choose one that fits then.
++ * The driver itself leaves 420 out where it does not belong. */
++static void fit_boot_color(const char *mode, unsigned *space, unsigned *depth)
++{
++	static const struct { unsigned space, depth; } fits[] = {
++		{ 3, 10 }, { 1, 12 }, { 1, 10 }, { 3, 8 }, { 2, 8 }, { 0, 8 }
++	};
++	char name[8];
++	unsigned bits, boot = 0;
++	FILE *attr = fopen(HDMITX_ATTR, "r");
++	if (!attr)
++		return;
++	int fields = fscanf(attr, "%7[a-z0-9],%2ubit", name, &bits);
++	fclose(attr);
++	if (fields != 2)
++		return;
++	while (boot < 4 && strcmp(spaces[boot], name))
++		boot++;
++	if (boot > 2 || valid_color(mode, boot, bits))
++		return;
++	for (unsigned i = 0; i < sizeof(fits) / sizeof(*fits); i++) {
++		if (valid_color(mode, fits[i].space, fits[i].depth)) {
++			*space = fits[i].space;
++			*depth = fits[i].depth;
++			fprintf(stderr, "HDMI %s: no room for %s,%ubit, using %s,%ubit\n", mode, name, bits,
++				spaces[*space], *depth);
++			return;
++		}
++	}
++}
++
+ static int set_output(drmModeAtomicReqPtr req, int fd, uint32_t connector,
+ 		      const char *mode, char **options)
+ {
+@@ -90,6 +126,8 @@
+ 			}
+ 		}
+ 	}
++	if (auto_space && auto_depth)
++		fit_boot_color(mode, &space, &depth);
+ 	if (!depth && !(auto_space && auto_depth))
+ 		fprintf(stderr, "HDMI %s %s/%s unavailable, using automatic colour\n", mode, options[0], options[1]);
+ 	return set(req, fd, connector, type, "color_space", space) ||

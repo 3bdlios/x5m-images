@@ -1,0 +1,23 @@
+From: FARES3NZI
+Subject: [PATCH] servicedvb: keep the clock of the picture when a plugin plays its own sound
+
+With the sound of the channel off the decoder lost its PCR as well. The display runs on
+that clock here, so the picture stopped until the plugin gave the sound back.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Pending
+
+--- a/lib/service/servicedvb.cpp
++++ b/lib/service/servicedvb.cpp
+@@ -2299,6 +2299,10 @@
+ 			if (m_decoder && !m_noaudio)
+ 			{
+ 				m_noaudio = true;
++#ifdef GTX_DVB_AV
++				/* the display runs on the PCR: without it the picture stops while a plugin plays its own sound */
++				if (!m_have_video_pid)
++#endif
+ 				m_decoder->setSyncPCR(-1);
+ 				m_decoder->setAudioPID(-1, -1);
+ 				m_decoder->set();

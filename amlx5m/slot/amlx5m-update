@@ -8,7 +8,7 @@
   amlx5m-update --status     installed version
 
 The boot partition (/dev/block/by-name/bootoptions) is mounted for the write; the kernel
-partition is /dev/block/by-name/linuxkernel (both set up by amlx3sd-multiboot).
+partition is /dev/block/by-name/linuxkernel (both set up by the slot's multiboot start script).
 """
 import os
 import subprocess

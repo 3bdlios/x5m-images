@@ -1,0 +1,56 @@
+From: FARES3NZI
+Subject: [PATCH] drm: hdmitx: X5M: a colour that fits the mode
+
+Copyright 2026 FARES3NZI (this change).
+Upstream-Status: Pending
+
+---
+--- a/common_drivers/drivers/drm/meson_hdmi.c	2026-12-26 05:11:35.524876259 +0300
++++ b/common_drivers/drivers/drm/meson_hdmi.c	2026-12-26 05:11:35.552875846 +0300
+@@ -303,6 +303,36 @@
+ 	return (unsigned int)vic < 256 && test_bit(vic, cap->y420_only);
+ }
+ 
++/* X5M: the boot loader's colour ("444,10bit") is meant for the mode it was set with. 2160p50/60
++ * has no room for some of them, or the TV does not take it, and the screen stays black. */
++static void meson_hdmitx_x5m_fit_color(char *outputmode, struct hdmitx_color_attr *attr)
++{
++	static const struct {
++		enum hdmi_colorspace format;
++		u32 depth;
++	} fits[] = {
++		{ HDMI_COLORSPACE_YUV420, 10 }, { HDMI_COLORSPACE_YUV422, 12 },
++		{ HDMI_COLORSPACE_YUV422, 10 }, { HDMI_COLORSPACE_YUV420, 8 },
++		{ HDMI_COLORSPACE_YUV444, 8 }, { HDMI_COLORSPACE_RGB, 8 },
++	};
++	char attr_str[HDMITX_ATTR_LEN_MAX];
++	int i;
++
++	build_hdmitx_attr_str(attr_str, attr->colorformat, attr->bitdepth);
++	if (hdmitx_common_chk_mode_attr_sup(outputmode, attr_str))
++		return;
++	for (i = 0; i < ARRAY_SIZE(fits); i++) {
++		build_hdmitx_attr_str(attr_str, fits[i].format, fits[i].depth);
++		if (!hdmitx_common_chk_mode_attr_sup(outputmode, attr_str))
++			continue;
++		attr->colorformat = fits[i].format;
++		attr->bitdepth = fits[i].depth;
++		DRM_INFO("[%s]: %s: the boot loader's colour does not fit, using %s\n", __func__,
++			outputmode, attr_str);
++		return;
++	}
++}
++
+ static int meson_hdmitx_decide_color_attr
+ 	(struct hdmitx_common *common, struct am_meson_crtc_state *crtc_state,
+ 	struct hdmitx_color_attr *attr, u64 sequence_id)
+@@ -431,6 +461,9 @@
+ 		}
+ 	}
+ 
++	if (box_is_x5m() && boot_attr[0] && !is_amdv_output_dv())
++		meson_hdmitx_x5m_fit_color(outputmode, attr);
++
+ 	DRM_INFO("[%s]:[%s,eotf:%d,vic:%d]=>attr[%s,%dbit]\n", __func__,
+ 		outputmode, common->hdmi_current_eotf_type, vic,
+ 		colour_sampling[attr->colorformat], attr->bitdepth);

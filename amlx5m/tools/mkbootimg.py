@@ -17,7 +17,7 @@ import struct
 import sys
 
 PAGE = 2048
-CMDLINE = b"fbcon=map:9 amlx3sd.sd=1 amlx5m=1"
+CMDLINE = b"fbcon=map:9 amlx5m=1"
 ADDRESSES = {"kernel": (0x2000000, 0x1000000), "recovery": (0x10000000, 0x18000000)}
 
 

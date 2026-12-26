@@ -1,0 +1,24 @@
+From: FARES3NZI
+Subject: [PATCH] filepush: do not lose the thread when a pause follows a resume at once
+
+play after winding resumes and pauses the reader in quick succession. The thread
+left its loop then and the interface waited for it forever.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Pending
+
+diff -ru a/lib/dvb/filepush.cpp b/lib/dvb/filepush.cpp
+--- a/lib/dvb/filepush.cpp	2026-12-24 21:30:17.978179029 +0300
++++ b/lib/dvb/filepush.cpp	2026-12-24 21:30:17.982178972 +0300
+@@ -345,7 +345,9 @@
+ 				m_run_state = 1;
+ 		}
+ 
+-	} while (m_stop == 0 && terminalEvent < 0);
++	/* A new pause() right after resume() leaves m_stop at 2 here: go round once more and
++	 * acknowledge it. Leaving the thread would let pause() wait forever. */
++	} while (m_stop != 1 && terminalEvent < 0);
+ 	eDebug("[eFilePushThread] STOP");
+ }
+ 

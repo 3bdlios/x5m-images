@@ -1,0 +1,13 @@
+diff --git a/meta-oe/recipes-oe-alliance/image/enigma-info.bb b/meta-oe/recipes-oe-alliance/image/enigma-info.bb
+index 905713aaaa..7a23c8d52c 100644
+--- a/meta-oe/recipes-oe-alliance/image/enigma-info.bb
++++ b/meta-oe/recipes-oe-alliance/image/enigma-info.bb
+@@ -190,7 +190,7 @@ do_install() {
+     printf "imgrevision='${BUILD_VERSION}'\n" >> ${D}${INFOFILE}
+     printf "imgversion='${IMAGE_VERSION}'\n" >> ${D}${INFOFILE}
+     variable="${PREFERRED_VERSION_${PREFERRED_PROVIDER_virtual/kernel}}"
+-    cleaned_variable="${variable//.%/}"
++    cleaned_variable="$variable"
+     printf "kernel='%s'\n" "$cleaned_variable" >> ${D}${INFOFILE}
+     printf "kexecmb=${HAVE_KEXECMB}\n" >> ${D}${INFOFILE}
+     printf "kernelfile='${KERNEL_FILE}'\n" >> ${D}${INFOFILE}

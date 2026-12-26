@@ -1,0 +1,112 @@
+Information: the specifications of the X5M
+
+The receiver information shows what the chip can do, the name of the processor and
+the serial number of the box; no line for a model /proc does not know.
+
+Signed-off-by: FARES3NZI
+---
+--- a/lib/python/Components/SystemInfo.py	2026-12-25 02:52:38.776143597 +0300
++++ b/lib/python/Components/SystemInfo.py	2026-12-25 02:58:17.279312421 +0300
+@@ -159,6 +159,8 @@
+ 			cpuCount = len(glob("/sys/devices/system/cpu/cpu[0-9]*"))
+ 		if not cpuCount:
+ 			cpuCount = 1
++		if not processor and self.getItem("model") == "x5m":  # arm64 kernels give no name of the processor.
++			processor = "Amlogic S905X5M"
+ 		if processor.startswith("ARM") and isfile("/proc/stb/info/chipset"):
+ 			processor = f"{fileReadLine("/proc/stb/info/chipset", default="", source=MODULE_NAME).upper()} ({processor})"
+ 		if not cpuSpeedMhz:
+@@ -253,9 +255,55 @@
+ 			result = _("Undefined")
+ 		return result
+ 
++	# What the chip of the X5M can do, from its data sheet and its device tree. What the running
++	# box tells itself (cores, clock, memory, network) is read from it.
++	def getX5MSpecifications(self):
++		def readText(path):
++			return fileReadLine(path, default="", source=MODULE_NAME).replace("\0", " ").strip()
++
++		cpuInfo = {}
++		for line in fileReadLines("/proc/cpuinfo", default=[], source=MODULE_NAME):
++			if ":" in line:
++				item, value = (x.strip() for x in line.split(":", 1))
++				cpuInfo.setdefault(item, value)
++		cores = len(glob("/sys/devices/system/cpu/cpu[0-9]*"))
++		core = {"0xd05": "Cortex-A55"}.get(cpuInfo.get("CPU part"), cpuInfo.get("CPU part", _("Unknown")))
++		try:
++			core = f"{core}  (r{int(cpuInfo["CPU variant"], 16)}p{int(cpuInfo["CPU revision"])})"
++		except (KeyError, ValueError):
++			pass
++		maxSpeed = readText("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq")
++		memory = next((line.split()[1] for line in fileReadLines("/proc/meminfo", default=[], source=MODULE_NAME) if line.startswith("MemTotal:")), "")
++		processor = [
++			(_("SoC"), "Amlogic S905X5M  (S7D, 6 nm)"),
++			(_("Processor cores"), f"{cores} x {core}"),
++			(_("Highest clock"), f"{int(maxSpeed) // 1000} MHz" if maxSpeed.isdigit() else ""),
++			(_("Architecture"), "AArch64  (ARMv8.2-A), AArch32"),
++			(_("Instructions"), cpuInfo.get("Features", "")),
++			(_("Board"), readText("/proc/device-tree/amlogic-dt-id")),
++			(_("Memory"), f"DDR4 / LPDDR4, {round(int(memory) / 1048576)} GB  ({int(memory) // 1024} MB {_("usable")})" if memory.isdigit() else "")
++		]
++		links = []
++		for path in sorted(glob("/sys/class/net/eth*")):
++			speed = readText(join(path, "speed"))
++			if speed.isdigit():
++				links.append(f"{basename(path)} {speed} Mbit/s")
++		video = [
++			(_("Graphics"), "Mali-G310 V2, 852 MHz"),
++			(_("Video decoding 4K 10-bit"), "AV1, H.265, VP9, AVS2"),
++			(_("Video decoding H.264"), "4K 30 fps"),
++			(_("Video encoding"), "H.264 1080p 30 fps"),
++			("HDMI", "2.1b, 4K 60 fps"),
++			("HDR", "HDR10, HDR10+, HLG, Dolby Vision"),
++			(_("Picture improvement"), "AI-SR"),
++			(_("Network"), f"10/100 Mbit/s{f"  ({", ".join(links)})" if links else ""}"),
++			("USB", "2 x USB 2.0")
++		]
++		return [(name, value) for name, value in processor if value], [(name, value) for name, value in video if value]
++
+ 	def getCPUArch(self):
+ 		if self.getItem("ArchIsARM64"):
+-			result = _("ARM64")
++			result = "AArch64" if self.getItem("model") == "x5m" else _("ARM64")
+ 		elif self.getItem("ArchIsARM"):
+ 			result = _("ARM")
+ 		else:
+--- a/lib/python/Screens/Information.py	2026-12-25 02:52:38.776143597 +0300
++++ b/lib/python/Screens/Information.py	2026-12-25 02:57:41.703820177 +0300
+@@ -1239,7 +1239,7 @@
+ 		if platform != MODEL:
+ 			info.append(self.formatLine("P1", _("Platform"), platform))
+ 		procModel = getBoxProc()
+-		if procModel != MODEL:
++		if procModel not in (MODEL, "unknown"):
+ 			info.append(self.formatLine("P1", _("Proc model"), procModel))
+ 		procModelType = getBoxProcTypeName()
+ 		if procModelType and procModelType != _("Unknown"):
+@@ -1294,6 +1294,14 @@
+ 			info.append(self.formatLine("P1", _("FPU"), BoxInfo.getItem("fpu")))
+ 		if BoxInfo.getItem("architecture") == "aarch64":
+ 			info.append(self.formatLine("P1", _("MultiLib"), (_("Yes") if BoxInfo.getItem("multilib") else _("No"))))
++		if MODEL == "x5m":
++			for title, lines in zip((_("Processor specifications"), _("Picture and connections")), BoxInfo.getX5MSpecifications()):
++				info.append("")
++				info.append(self.formatLine("S", title))
++				if self.extraSpacing:
++					info.append("")
++				for name, value in lines:
++					info.append(self.formatLine("P1", name, value))
+ 		info.append("")
+ 		info.append(self.formatLine("S", _("Remote control information")))
+ 		if self.extraSpacing:
+--- a/lib/python/Tools/StbHardware.py	2026-12-25 02:57:41.691820348 +0300
++++ b/lib/python/Tools/StbHardware.py	2026-12-25 02:57:41.703820177 +0300
+@@ -46,6 +46,8 @@
+ 		hwserial = fileReadLine("/proc/stb/info/serial", "unknown", source=MODULE_NAME)
+ 	elif isfile("/proc/stb/info/serial_number"):
+ 		hwserial = fileReadLine("/proc/stb/info/serial_number", "unknown", source=MODULE_NAME)
++	elif BoxInfo.getItem("model") == "x5m":  # The serial number on the box, handed on by its boot loader.
++		hwserial = fileReadLine("/proc/device-tree/serial-number", "unknown", source=MODULE_NAME).replace("\0", "")
+ 	else:
+ 		hwserial = fileReadLine("/sys/class/dmi/id/product_serial", "unknown", source=MODULE_NAME)
+ 	return hwserial.strip()

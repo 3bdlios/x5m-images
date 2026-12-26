@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+# Video decoder of the S905X5M: its firmware is loaded through the TEE
+# (/usr/lib/x5m/video-init.py). rcS, before the boot logo.
+case "${1:-start}" in
+start)
+	[ -f /run/x5m/video-ready ] && exit 0
+	mkdir -p /run/x5m
+	python3 /usr/lib/x5m/video-init.py >> /run/x5m/video-init.log 2>&1
+	;;
+esac
+exit 0

@@ -1,0 +1,2 @@
+# X5M: the first sound output leads to HDMI (the control device comes last, all outputs exist then)
+ACTION=="add|change", SUBSYSTEM=="sound", KERNEL=="controlC0", RUN+="/usr/lib/x5m/first-audio-out"

@@ -1,0 +1,52 @@
+gtx_mosaic: make /proc/stb/vmpeg where no driver does
+
+The module gave up at its start on the X5M: proc_mkdir makes no parents.
+
+Signed-off-by: FARES3NZI
+---
+--- a/gtx_mosaic.c	2026-12-25 02:35:28.774947551 +0300
++++ b/gtx_mosaic.c	2026-12-25 02:35:28.778947494 +0300
+@@ -32,6 +32,7 @@
+ #include <linux/delay.h>
+ #include <linux/uaccess.h>
+ #include <linux/proc_fs.h>
++#include <linux/namei.h>
+ #include <linux/seq_file.h>
+ #include <linux/poll.h>
+ #include <linux/dvb/video.h>
+@@ -2204,6 +2205,21 @@
+ 	return 0;
+ }
+ 
++/* /proc/stb/vmpeg comes from the video driver on other boxes; where none makes
++ * it the entries of the decoders need it here. Never removed: shared. */
++static void proc_parent(const char *name)
++{
++	char full[32];
++	struct path path;
++
++	snprintf(full, sizeof(full), "/proc/%s", name);
++	if (!kern_path(full, LOOKUP_DIRECTORY, &path)) {
++		path_put(&path);
++		return;
++	}
++	proc_mkdir(name, NULL);
++}
++
+ static void gtx_mosaic_cleanup(void)
+ {
+ 	struct mosaic_dec *d;
+@@ -2240,6 +2256,8 @@
+ 	struct mosaic_dec *d;
+ 	int i, ret;
+ 
++	proc_parent("stb");
++	proc_parent("stb/vmpeg");
+ 	for (i = 0; i < DECODERS; i++) {
+ 		d = &decs[i];
+ 		d->index = FIRST_DEVICE + i;
+@@ -2319,3 +2337,4 @@
+ 
+ MODULE_DESCRIPTION("GTMedia GTX Combo SM1 mosaic decoders and GE2D compositor");
+ MODULE_LICENSE("GPL");
++MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);

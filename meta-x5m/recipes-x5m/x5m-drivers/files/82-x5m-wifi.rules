@@ -1,0 +1,4 @@
+# The WLAN module on SDIO stays off until it is powered up. Power it up when its platform
+# device appears: the SDIO card then shows up and its driver loads by the card's id
+# (RTL8822CS 88x2cs, RTL8189FS 8189fs, QCA9377 ath10k_sdio).
+ACTION=="add", SUBSYSTEM=="platform", KERNEL=="aml_wifi", RUN+="/bin/sh -c 'echo 1 > /sys/class/aml_wifi/power'"

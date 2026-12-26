@@ -19,7 +19,7 @@ RUN = "/run/amlx5m"
 SLOTDATA = "/slotdata"     # data partition, mounted once (rw) and handed to /init
 SHARE = "/usr/share/amlx5m"
 SYSTEM = "amlx5m"            # our folder on the boot partition (kernel image, logs)
-EXCHANGE = android.EXCHANGE  # amlx3sd/: remote, firmware and model for the slots
+EXCHANGE = android.EXCHANGE  # amlx5m/: remote, firmware and model for the slots
 KEYMAP = "rc_keymap.toml"
 TRIES = "tries"            # amlx5m/tries: slot starts not yet confirmed by Enigma2 (amlx5m-ok)
 MAX_TRIES = 3
@@ -61,7 +61,7 @@ class App:
 		self.bootRw = False
 		storage.mount(storage.Medium.node(self.medium.boot), self.bootRoot, "vfat", "ro,noexec,umask=022")
 		self.settings = boot.Settings(self.bootRoot, self.rw)
-		ui.setLanguage(self.settings.language())
+		ui.setLanguage(self.settings.language() or "en")
 		uuid = storage.blkid(storage.Medium.node(self.medium.data), "UUID")
 		self.settings.fixKernelDevice(storage.Medium.node(self.medium.kernel), uuid)
 
@@ -72,6 +72,9 @@ class App:
 		# The data partition is mounted in the background: after an unclean shutdown ext4
 		# replays its journal first (10 s and more on a USB stick); the menu shows meanwhile.
 		self.dataReady = threading.Event()
+		self.preparing = False  # first start: the data partition is being enlarged
+		self.quiet = False      # hidden menu: the start screen is the logo alone
+		self.network = None     # thread that connects the cable while the recovery is open
 		threading.Thread(target=self.mountData, daemon=True).start()
 		log(f"next start: {self.settings.next()}, menu timeout {self.settings.timeout()} s, remote {self.rc.name if self.rc else 'none'}")
 
@@ -89,9 +92,19 @@ class App:
 
 	def mountData(self):
 		try:
+			node = storage.Medium.node(self.medium.data)
+			grow = False
+			try:
+				storage.growPartition(self.medium.disk, self.medium.data, log=log)
+				grow = storage.filesystemSmaller(node, self.medium.data)
+			except (OSError, ValueError) as error:
+				log(f"grow: {error}")
 			if not storage.isMounted(SLOTDATA):
-				storage.mount(storage.Medium.node(self.medium.data), SLOTDATA, "ext4", "rw,noatime")
+				storage.mount(node, SLOTDATA, "ext4", "rw,noatime")
 			log("data partition mounted")
+			if grow:
+				self.preparing = True
+				storage.growFilesystem(node, log=log)
 			for slot in boot.SLOTS:
 				info = boot.slotInfo(SLOTDATA, slot)
 				if info:
@@ -106,8 +119,11 @@ class App:
 		if self.dataReady.wait(0.5):
 			return
 		if self.screen:
-			self.screen.panel(title, "", "Checking the data partition…",
-			                  ["The last shutdown left it open: ext4 repairs its journal first."], footer="")
+			if self.preparing:
+				self.screen.panel(title, "", "Preparing the storage…", ["First start only. Do not switch the box off."], footer="")
+			else:
+				self.screen.panel(title, "", "Checking the data partition…",
+				                  ["The last shutdown left it open: ext4 repairs its journal first."], footer="")
 		self.dataReady.wait()
 
 	def openScreen(self):
@@ -166,10 +182,43 @@ class App:
 
 	# -- remote teaching
 
+	def firstStart(self):
+		"""Language, then the remote. Works with any remote: no key is known yet."""
+		codes = [code for code, _ in i18n.LANGUAGES]
+		names = [name for _, name in i18n.LANGUAGES]
+		index = 0
+		while True:
+			ui.languageChoice(self.screen.canvas, self.screen.fonts, names, index, self.screen.model)
+			self.screen.present()
+			if self.input.read(3.0) is not None:
+				break
+			index = (index + 1) % len(codes)
+		log(f"language {codes[index]}")
+		ui.setLanguage(codes[index])
+		try:
+			self.settings.set("language", codes[index])
+		except OSError as error:
+			log(f"language save: {error}")
+		self.drain()
+		if self.rc:
+			self.teachRemote()
+
+	def drain(self, seconds=0.5):
+		"""Drops the repeats of the last key press."""
+		end = time.monotonic() + seconds
+		while time.monotonic() < end:
+			self.input.read(max(0.0, end - time.monotonic()))
+
 	def teachRemote(self):
 		if not self.rc:
 			self.notice("Remote control", "No IR receiver", ["!This box has no infrared receiver the kernel knows."])
 			return
+		self.screen.panel(teach.TITLE, "", "Press any key to start",
+		                  ["1.  Point your remote at the box.", "2.  Press the key whose name is on the screen, once.",
+		                   "3.  Your remote does not have that key? Press OK.", "4.  To finish, press EXIT twice."])
+		if self.input.read(None) in ("back", "key:KEY_ESC"):
+			return
+		self.drain()
 		if self.keymap:
 			self.rc.clearKeymap(self.keymap)
 		result = teach.teach(self.screen, self.rc, log=log)
@@ -177,19 +226,28 @@ class App:
 			self.rw()
 			os.makedirs(self.path(EXCHANGE), exist_ok=True)
 			storage.write(self.path(EXCHANGE, "rcu-teach.log"), "\n".join(result.journal) + "\n")
-			if result.keymap.scancodes:
+			if not result.missing:  # without arrows, OK and EXIT the menus could not be used
 				storage.write(self.path(EXCHANGE, KEYMAP), result.keymap.toml())
 		except OSError as error:
 			log(f"keymap save: {error}")
 		os.sync()
 		self.loadKeymap()
-		title = "Remote control saved" if result.keymap.scancodes else "Nothing taught"
-		self.notice(title, "Remote control" if result.keymap.scancodes else "No key was received", teach.summary(result), 6)
+		self.notice(teach.TITLE, "Not saved" if result.missing else "Remote control saved", teach.summary(result), 5)
 
 	# -- boot menu
 
-	def cardSlots(self):
-		return [(n, self.slots.get(n)) for n in boot.SLOTS]
+	def menuEntries(self):
+		"""[(code, entry)] of the boot menu wheel: the slots with an image, Android, recovery."""
+		out = []
+		for n in boot.SLOTS:
+			info = self.slots.get(n)
+			if info:
+				out.append((n, {"label": ui.slotLabel(info["text"], n),
+				                "logo": ui.logoKey(info["distro"]),
+				                "counter": ui.T("Slot {n} / {m}", n=n, m=len(boot.SLOTS))}))
+		out.append(("android", {"label": ui.T("Android"), "logo": "android", "counter": ""}))
+		out.append(("recovery", {"label": ui.T("Recovery"), "logo": "recovery", "counter": ""}))
+		return out
 
 	def bootMenu(self, default):
 		"""Returns a slot number, "android" or "recovery"."""
@@ -201,30 +259,39 @@ class App:
 				return "recovery"
 			self.waitData()
 			if default in self.slots:
+				self.quiet = True
 				return default
-		actions = [("android", "Android"), ("recovery", "Recovery"), ("teach", "Teach the remote")]
-		index = default - 1 if isinstance(default, int) else 0
+		# The wheel lists the slots found so far; it is filled again once the data partition
+		# is mounted (a journal replay may take a while after an unclean shutdown).
+		ui.logos()
+		if not self.keymap and not self.settings.language():
+			self.firstStart()
+		entries = self.menuEntries()
+		codes = [code for code, _ in entries]
+		index = codes.index(default) if default in codes else 0
 		sel = float(index)
 		total = float(timeout or boot.DEFAULT_TIMEOUT)
 		deadline = time.monotonic() + total
-		shown = time.monotonic()
+		known = self.dataReady.is_set()
 		while True:
 			now = time.monotonic()
+			if not known and self.dataReady.is_set():
+				known = True
+				current = codes[index]
+				entries = self.menuEntries()
+				codes = [code for code, _ in entries]
+				index = codes.index(current if current in codes else default) if (current in codes or default in codes) else 0
+				sel = float(index)
 			left = None if deadline is None else max(0.0, deadline - now)
 			if left == 0:
 				self.waitData()
 				return default if default in self.slots else (min(self.slots) if self.slots else "recovery")
-			target = index if index < 4 else sel
-			sel += (target - sel) * 0.35 if abs(target - sel) > 0.02 else target - sel
-			animating = now - shown < 0.8 or abs(target - sel) > 0.001
-			state = {"slots": self.cardSlots(), "default": default, "index": index, "sel": sel,
-			         "actions": [label for _, label in actions], "left": left, "total": total,
-			         "t": now - shown, "model": self.screen.model}
+			sel += (index - sel) * 0.4 if abs(index - sel) > 0.02 else index - sel
+			animating = abs(index - sel) > 0.001
+			state = {"entries": [entry for _, entry in entries], "index": index, "sel": sel,
+			         "left": left, "total": total}
 			if not self.keymap:
-				state.update(left=None, hint="No remote control is taught yet: press any key on your remote to teach it.",
-				             keys=(("any key", "teach the remote"), ("USB keyboard", "works too")))
-			elif default in self.slots:
-				state["subtitle"] = "starts by itself"
+				state.update(left=None, hint="No remote control is taught yet: press any key on your remote to teach it.")
 			ui.bootMenu(self.screen.canvas, self.screen.fonts, state)
 			self.screen.present()
 			action = self.input.read(0.02 if animating else 0.25)
@@ -234,30 +301,18 @@ class App:
 			if action == "any" and not self.keymap:
 				self.teachRemote()
 				continue
-			if ui.T.rtl and action in ("left", "right"):
-				action = "right" if action == "left" else "left"
-			if action == "right":
-				index = min(3, index + 1) if index < 4 else min(4 + len(actions) - 1, index + 1)
-			elif action == "left":
-				index = max(0, index - 1) if index < 4 else max(4, index - 1)
-			elif action == "down" and index < 4:
-				index = 4
-			elif action == "up" and index >= 4:
-				index = int(round(sel)) if 0 <= sel < 4 else 0
+			if action in ("up", "left"):
+				index = max(0, index - 1)
+			elif action in ("down", "right"):
+				index = min(len(entries) - 1, index + 1)
 			elif action in ("menu", "back", "key:KEY_ESC"):
 				return "recovery"
 			elif action == "ok":
-				if index < 4:
-					slot = index + 1
+				code = codes[index]
+				if isinstance(code, int):
 					self.waitData()
-					if slot in self.slots:
-						return slot
-					return "recovery"  # empty slot: the recovery installs systems
-				code = actions[index - 4][0]
-				if code == "teach":
-					self.teachRemote()
-				else:
-					return code
+					return code if code in self.slots else "recovery"
+				return code
 
 	def keyWindow(self, seconds):
 		"""True if MENU, OK, BACK or Esc is pressed within seconds (hidden boot menu)."""
@@ -303,12 +358,14 @@ class App:
 				value, kind = "not found", "off"
 			elif ip:
 				value, kind = ("Connected  ·  {ip}", {"ip": ip}), "on"
+			elif self.network and self.network.is_alive():
+				value, kind = "Connecting…", "warn"
 			elif cable:
-				value, kind = "Cable connected", "warn"
+				value, kind = "Cable connected, no address", "warn"
 			else:
 				value, kind = "No cable", "off"
 			items.append(("ethernet", "Ethernet", value, kind, "OK: ask the router for an address (DHCP)."))
-			items.append(("wifi", "Wi-Fi", "Soon", "off", "Wi-Fi in the recovery comes with the next version of amlx5m."))
+			items.append(("wifi", "Wi-Fi", "Soon", "off", "Wi-Fi in the recovery comes with an update. Use a cable until then."))
 		elif code == "device":
 			name = dict(i18n.LANGUAGES)[ui.T.code]
 			items.append(("language", "Language", name, "action", "OK: switch between English and Arabic."))
@@ -333,6 +390,7 @@ class App:
 	def recovery(self, emergency=None):
 		"""Returns a slot number, "android", "restart", "off" or "menu"."""
 		self.openScreen()
+		self.connectNetwork()
 		section, item, focus = 0, 0, "sections"
 		while True:
 			code = ui.SECTIONS[section][0]
@@ -343,7 +401,10 @@ class App:
 			         "help": items[item][4] if focus == "items" and items else ""}
 			ui.recovery(self.screen.canvas, self.screen.fonts, state)
 			self.screen.present()
-			action = self.input.read(None)
+			# The network section shows the connection as it comes up.
+			action = self.input.read(1.0 if code == "network" else None)
+			if action is None:
+				continue
 			if ui.T.rtl and action in ("left", "right"):
 				action = "right" if action == "left" else "left"
 			if action in ("up", "down"):
@@ -374,6 +435,12 @@ class App:
 			elif action == "any":
 				if focus == "sections":
 					section = (section + 1) % len(ui.SECTIONS)
+
+	def connectNetwork(self):
+		"""Ethernet comes up by itself while the recovery is open."""
+		if not (self.network and self.network.is_alive()):
+			self.network = threading.Thread(target=net.connect, kwargs={"log": log}, daemon=True)
+			self.network.start()
 
 	def doItem(self, key):
 		"""Runs a recovery item; returns a result for recovery() to return, or None."""
@@ -416,7 +483,9 @@ class App:
 			eth = net.ethernet()
 			if eth:
 				self.screen.panel("Network", "", "Connecting…", [("Ethernet ({iface})", {"iface": eth})])
-				ip = net.dhcp(eth, log=log)
+				self.connectNetwork()
+				self.network.join(40)
+				ip = net.status(eth)[1]
 				self.notice("Network", ("Connected  ·  {ip}", {"ip": ip}) if ip else "No address", [] if ip else ["!Check the cable and the router."], 3)
 		elif key == "update":
 			self.updateBootSystem()
@@ -455,7 +524,8 @@ class App:
 		eth = net.ethernet()
 		if eth and not net.status(eth)[1]:
 			self.screen.panel(title, "", "Connecting…", [("Ethernet ({iface})", {"iface": eth})])
-			net.dhcp(eth, log=log)
+			self.connectNetwork()
+			self.network.join(40)
 		if not net.status(eth)[1] if eth else True:
 			self.notice(title, "No network", ["!Connect the box with a cable (Network section)."], 4)
 			return
@@ -536,10 +606,11 @@ class App:
 		log(f"video firmware {'missing' if first else 'present'}")
 		if self.screen:
 			info = self.slots.get(slot) or {}
-			lines = [info.get("text", "")]
-			if first:
-				lines.append("First start on this box: copying the video firmware from Android (once).")
-			self.screen.panel("Starting", "", ("Slot {n}", {"n": slot}), lines)
+			lines = ["First start on this box: copying the video firmware from Android (once)."] if first else []
+			ui.starting(self.screen.canvas, self.screen.fonts, ui.logoKey(info.get("distro", "")),
+			            ui.slotLabel(info.get("text", ""), slot), lines, quiet=self.quiet and not first)
+			self.screen.present()
+			self.screen.starting = True
 			log("start screen shown")
 		if first:
 			try:
@@ -570,6 +641,8 @@ class App:
 		# boot logo replaces it, and the kernel frees it when this process ends (0.7 s saved).
 		if self.screen:
 			self.screen.out.lib.drmDropMaster(self.screen.out.fd)
+			if self.screen.starting:
+				self.screen.hold()
 		# No global sync: ext4 (journaled) keeps writing in the background while the slot
 		# starts; unmounting the FAT boot partition writes that one out.
 		# Read-only in a normal start: the unmount is immediate. After a write (settings, a new

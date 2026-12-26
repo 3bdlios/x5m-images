@@ -114,120 +114,172 @@ def keyHints(c, f, hints, y=H - 34):
 
 # ---------------------------------------------------------------- boot menu
 
-CARD_W, CARD_H, CARD_GAP = 262, 292, 22
+# The boot menu: black screen, the logo of the selected system at the top, a wheel of the
+# entries in the middle, a countdown ring and a help line. Sizes are those of the 1920x1080
+# design scaled to the 1280x720 canvas.
+MENU_BG = 0x000000
+LOGO_Y = 88
+COUNTER_Y = 239                          # centre of "Slot n / m"
+WHEEL_Y = {0: 397, 1: 337, 2: 289}       # centre of an entry above (and mirrored below) the selection
+WHEEL_Y_BELOW = {0: 397, 1: 460, 2: 510}
+WHEEL_COLORS = {0: 0xF5F8FA, 1: 0xA5A5A3, 2: 0x6E6E6D}
+WHEEL_LINES = (361, 435)
+WHEEL_LINE = 0x324250
+WHEEL_MIN_LINE = 587
+WHEEL_MARGIN = 40
+DOT_GAP, LINE_PAD = 25, 55
+COUNTER = 0xBEBCB8
+RING_X, RING_Y, RING_R, RING_T = W // 2 - 120, 586, 20, 4
+RING_TRACK = 0x28343E
+HELP_Y, HELP = 634, 0x969795
+ACCENT_MENU = 0x2AADD7
+
+LOGOS = "/usr/share/amlx5m/amlx5m-logos.bin"
+_logos = {}
+
+
+def logos():
+	if not _logos:
+		_logos.update(gfx.loadLogos(LOGOS))
+	return _logos
+
+
+def logo(key):
+	"""The logo canvas of an entry (logo key), the amlx5m default for an unknown system."""
+	return logos().get(key) or logos().get("default")
+
+
+def logoKey(distro):
+	"""The logo of an image by its distro name: the longest logo key the name starts with."""
+	logos()
+	name = "".join(ch for ch in distro.lower() if ch.isalnum() or ch == "-")
+	keys = [k for k in _logos if k not in ("default", "recovery", "android") and name.startswith(k)]
+	return max(keys, key=len) if keys else "default"
+
+
+def slotLabel(text, n):
+	"""The label "<image> - Slot n", ready to draw. In Arabic the image name (Latin, with brackets) stays
+	one left-to-right block left of the Arabic "slot n", which is read first."""
+	if T.rtl:
+		return f"{text} - {T('Slot {n}', n=n)}"
+	return T("{name} - Slot {n}", name=text, n=n)
+
+
+def centred(c, face, cy, text, fg, bg=MENU_BG):
+	"""Text centred on the screen, its capitals centred on row cy; returns (x, width)."""
+	w = face.width(text)
+	x = (W - w) // 2
+	c.text(face, x, cy + capHeight(face) // 2, text, fg, bg)
+	return x, w
+
+
+def wheelText(f, text, rank):
+	"""The face and the (shortened) text of an entry at distance rank from the selection."""
+	face = f[f"wheel{min(rank, 2)}"]
+	room = W - 2 * WHEEL_MARGIN - (2 * LINE_PAD if rank == 0 else 0)
+	if rank == 0 and face.width(text) > room:
+		face = f["wheel1"]
+	return face, face.fit(text, room, T.rtl)
+
+
+def wheelY(p):
+	"""Centre row of an entry at (fractional) position p from the selection."""
+	table = WHEEL_Y if p < 0 else WHEEL_Y_BELOW
+	a = min(2, int(abs(p)))
+	b = min(3, a + 1)
+	ya = table[a]
+	yb = table[b] if b <= 2 else table[2] + (table[2] - table[1])
+	return int(ya + (yb - ya) * (abs(p) - a) + 0.5)
 
 
 def bootMenu(c, f, state):
 	"""state: dict with
-	  slots: [(number, info dict or None)] for slots 1-4; info: distro, version, date
-	  default: slot number started by the countdown
-	  index: selected card (0-3) or action (4..) ; actions: list of labels
+	  entries: [{"label": text, "logo": logo key, "counter": text}] in wheel order
+	  index: selected entry, sel: its animated position (float)
 	  left: seconds of the countdown or None (stopped), total: countdown length
-	  t: seconds since the menu appeared (entry animation), sel: animated card position (float)
-	  model: text at the top right, hint: line above the footer (e.g. unknown remote)
+	  hint: a warning instead of the countdown (e.g. no remote taught), keys: help line texts
 	"""
-	keys = state.get("keys", (("◀ ▶", "choose"), ("OK", "start"), ("▼", "more"), ("MENU", "recovery")))
-	subtitle = state.get("subtitle", "")
-	model = state.get("model", "X5M")
-
-	def static(v):
-		background(v)
-		topBar(v, f, model)
-		title = T("Choose a system")
-		v.text(f["title"], 64, 146, title, TEXT, bgAt(146))
-		if subtitle:
-			v.text(f["small"], 64 + f["title"].width(title) + 20, 144, T(subtitle), DIM, bgAt(144))
-		keyHints(v, f, keys)
-
-	base = cached(("boot-static", model, subtitle, keys), W, H, static)
+	entries = state["entries"]
+	index = state["index"]
+	sel = state.get("sel", index)
+	base = cached(("menu-black",), W, H, lambda v: v.fill(0, 0, W, H, MENU_BG))
 	c.pixels[:] = base.pixels
-	c = view(c)
-	t = state.get("t", 10)
-	slots = state["slots"]
-	x0 = (W - (4 * CARD_W + 3 * CARD_GAP)) // 2
-	baseY = 186
-	selCard = state["index"] if state["index"] < 4 else None
-	sel = state.get("sel", selCard if selCard is not None else -1)
-	for i, (number, info) in enumerate(slots):
-		# entry animation: cards rise one after the other
-		k = ease((t - 0.08 * i) / 0.45)
-		if k < 0.35:
-			continue
-		rise = int((1 - k) * 60)
-		focus = max(0.0, 1 - abs(sel - i)) if selCard is not None else 0.0
-		on = focus > 0.5
-		x = x0 + i * (CARD_W + CARD_GAP)
-		y = baseY + rise - int(10 * focus)
-		key = ("card", number, repr(info), on, number == state.get("default"))
-		sprite = cached(key, CARD_W, CARD_H, lambda v, n=number, inf=info, o=on: card(v, f, 0, 0, n, inf, 1.0 if o else 0.0,
-		                                                                             n == state.get("default"), bg=bgAt(baseY + CARD_H // 2)))
-		c.blit(sprite, x, y)
-
-	# actions under the cards
-	ay = baseY + CARD_H + 34
-	x = x0
-	for j, label in enumerate(state.get("actions", ())):
-		active = state["index"] == 4 + j
-		text = T(label)
-		w = f["body"].width(text) + 44
-		sprite = cached(("action", label, active), w, 46, lambda v, tx=text, a=active, ww=w: action(v, f, ww, tx, a, bgAt(ay + 23)))
-		c.blit(sprite, x, ay)
-		x += w + 14
-
-	# countdown
-	left, total = state.get("left"), state.get("total", 10)
-	py = H - 92
-	if left is not None:
-		name = next((info["distro"] for n, info in slots if n == state.get("default") and info), None) or T("the default system")
-		text = T("Starting {name} in {s} s", name=name, s=int(left + 0.99))
-		c.text(f["body"], x0, py, text, TEXT, bgAt(py))
-		c.text(f["tiny"], x0 + f["body"].width(text) + 16, py - 1, T("any key stops the countdown"), DIM, bgAt(py))
-		barW = 4 * CARD_W + 3 * CARD_GAP
-		c.fill(x0, py + 14, barW, 6, PANEL_HI)
-		done = max(0.0, min(1.0, left / max(total, 0.1)))
-		if done > 0.01:
-			c.fill(x0, py + 14, max(6, int(barW * done)), 6, ACCENT)
-	elif state.get("hint"):
-		c.text(f["body"], x0, py, T(state["hint"]), WARN, bgAt(py))
-
-
-def action(c, f, w, text, active, bg):
-	c.fill(0, 0, w, 46, bg)
-	c.round(0, 0, w, 46, 23, ACCENT if active else LINE, bg)
-	fill = ACCENT_DEEP if active else PANEL
-	c.round(2, 2, w - 4, 42, 21, fill, ACCENT if active else LINE)
-	c.text(f["body"], 22, 31, text, TEXT if active else DIM, fill)
-
-
-def card(c, f, x, y, number, info, focus, isDefault, bg=None):
-	bg = bg if bg is not None else bgAt(y + CARD_H // 2)
-	empty = info is None
-	border = ACCENT if focus > 0.5 else LINE
-	fill = CARD_SEL if focus > 0.5 else PANEL
-	c.fill(x, y, CARD_W, CARD_H, bg)
-	c.round(x, y, CARD_W, CARD_H, 18, border, bg)
-	c.round(x + 3, y + 3, CARD_W - 6, CARD_H - 6, 15, fill, border)
-	# slot badge
-	c.text(f["label"], x + 24, y + 40, T("SLOT") + " " + str(number) if not T.rtl else arabic.visual(f"{i18n.AR['SLOT']} {number}"), ACCENT if focus > 0.5 else FAINT, fill)
-	if isDefault and not empty:
-		d = T("DEFAULT")
-		pill(c, f, x + CARD_W - 24 - (f["label"].width(d) + 20), y + 20, d, BG_TOP, ACCENT if focus > 0.5 else DIM, fill, padX=10, h=26)
-	# big initial as a logo block
-	logoY = y + 66
-	tile = ACCENT_DEEP if not empty else PANEL_HI
-	c.round(x + 24, logoY, 76, 76, 16, tile, fill)
-	initial = (info["distro"][:1] if not empty else "+").upper()
-	gw = f["hero"].width(initial)
-	c.text(f["hero"], x + 24 + (76 - gw) // 2, logoY + 56, initial, TEXT if not empty else FAINT, tile)
-	if empty:
-		c.text(f["card"], x + 24, y + 196, T("Empty"), DIM, fill)
-		c.text(f["tiny"], x + 24, y + 226, T("Install a system"), FAINT, fill)
-		c.text(f["tiny"], x + 24, y + 248, T("from the recovery"), FAINT, fill)
+	if not entries:
 		return
-	c.text(f["card"], x + 24, y + 196, f["card"].fit(T(info["distro"]), CARD_W - 48, T.rtl), TEXT, fill)
-	c.text(f["body"], x + 24, y + 228, f["body"].fit(T(info.get("version", "")), CARD_W - 48, T.rtl), DIM, fill)
-	if info.get("date"):
-		c.text(f["tiny"], x + 24, y + 260, info["date"], FAINT, fill)
+	current = entries[index]
+	# logo and counter
+	pic = logo(current.get("logo", "default"))
+	if pic:
+		c.blit(pic, (W - pic.width) // 2, LOGO_Y)
+	if current.get("counter"):
+		centred(c, f["wheel1"], COUNTER_Y, current["counter"], COUNTER)
+	# the wheel
+	settled = abs(sel - index) < 0.01
+	for i, entry in enumerate(entries):
+		p = i - sel
+		if abs(p) > 2.4:
+			continue
+		rank = int(abs(p) + 0.5)
+		face, text = wheelText(f, entry["label"], rank)
+		sprite = cached(("wheel", text, rank), face.width(text) + 2, face.lineHeight + 4,
+		                lambda v, fc=face, tx=text, r=rank: (v.fill(0, 0, W, H, MENU_BG),
+		                v.text(fc, 1, 2 + fc.ascent, tx, WHEEL_COLORS[min(r, 2)], MENU_BG)))
+		cy = wheelY(p)
+		top = cy + capHeight(face) // 2 - face.ascent - 2
+		c.blit(sprite, (W - sprite.width) // 2, top)
+		if rank == 0 and settled:
+			w = face.width(text)
+			lineW = max(WHEEL_MIN_LINE, w + 2 * LINE_PAD)
+			for ly in WHEEL_LINES:
+				c.fill((W - lineW) // 2, ly, lineW, 1, WHEEL_LINE)
+			for dx in (-(w // 2 + DOT_GAP), w // 2 + DOT_GAP):
+				dot = cached(("dot",), 12, 12, lambda v: v.blit(gfx.ring(5, 6, 1.0, ACCENT_MENU, ACCENT_MENU, MENU_BG), 0, 0))
+				c.blit(dot, W // 2 + dx - 6, cy - 6)
+	# countdown or hint
+	left, total = state.get("left"), state.get("total", 10)
+	if state.get("hint"):
+		centred(c, f["help"], RING_Y, T(state["hint"]), WARN)
+	elif left is not None:
+		step = int(60 * max(0.0, min(1.0, left / max(total, 0.1))) + 0.99)
+		sprite = cached(("ring", step), 2 * RING_R + 2, 2 * RING_R + 2,
+		                lambda v, k=step: v.blit(gfx.ring(RING_R, RING_T, k / 60, ACCENT_MENU, RING_TRACK, MENU_BG), 0, 0))
+		v = view(c)
+		v.blit(sprite, RING_X - RING_R - 1, RING_Y - RING_R - 1)
+		text = T("Starting in {s} s", s=int(left + 0.99))
+		face = f["wheel1"]
+		v.text(face, RING_X + RING_R + 25, RING_Y + capHeight(face) // 2, text, WHEEL_COLORS[0], MENU_BG)
+	else:
+		centred(c, f["wheel1"], RING_Y, "OK", ACCENT_MENU)
+	# help line
+	keys = [T(k) for k in state.get("keys", ("Arrows to select", "OK to start", "EXIT for recovery"))]
+	face = f["help"]
+	gap = 30
+	total = sum(face.width(k) for k in keys) + gap * (len(keys) - 1)
+	x = (W - total) // 2
+	for k in (reversed(keys) if T.rtl else keys):
+		x = c.text(face, x, HELP_Y + capHeight(face) // 2, k, HELP, MENU_BG) + gap
+
+
+def starting(c, f, key, label, lines=(), quiet=False):
+	"""The start screen in the boot menu look: the logo, the system and a few dim lines; it
+	stays on screen until the slot's boot logo replaces it. quiet (hidden boot menu): the
+	logo alone, in the middle."""
+	c.fill(0, 0, W, H, MENU_BG)
+	pic = logo(key)
+	if quiet:
+		if pic:
+			c.blit(pic, (W - pic.width) // 2, (H - pic.height) // 2)
+		return
+	if pic:
+		c.blit(pic, (W - pic.width) // 2, LOGO_Y)
+	centred(c, f["wheel1"], COUNTER_Y, T("Starting"), COUNTER)
+	face, text = wheelText(f, label, 0)
+	centred(c, face, WHEEL_Y[0], text, WHEEL_COLORS[0])
+	y = WHEEL_Y_BELOW[1]
+	for line in lines:
+		if line:
+			centred(c, f["wheel2"], y, f["wheel2"].fit(tr(line), W - 2 * WHEEL_MARGIN, T.rtl), WHEEL_COLORS[1])
+			y += 40
 
 
 # ---------------------------------------------------------------- recovery
@@ -322,6 +374,26 @@ def tr(item):
 	if isinstance(item, tuple):
 		return T(item[0], **item[1])
 	return T(item)
+
+
+def languageChoice(c, f, names, index, model="X5M"):
+	"""First start: one language after the other lights up; any key of any remote takes it."""
+	background(c)
+	topBar(c, f, model)
+	centred(c, f["title"], 170, "Choose your language", TEXT, bgAt(170))
+	centred(c, f["title"], 224, arabic.visual("اختر لغتك"), TEXT, bgAt(224))
+	width, height, gap, top = 440, 170, 48, 290
+	x = (W - 2 * width - gap) // 2
+	for n, name in enumerate(names):
+		on = n == index
+		c.round(x, top, width, height, 18, ACCENT if on else LINE, bgAt)
+		c.round(x + 4, top + 4, width - 8, height - 8, 15, CARD_SEL if on else PANEL, ACCENT if on else LINE)
+		text = arabic.visual(name)
+		face = f["hero"]
+		c.text(face, x + (width - face.width(text)) // 2, top + height // 2 + 16, text, TEXT if on else DIM, CARD_SEL if on else PANEL)
+		x += width + gap
+	centred(c, f["body"], 530, "Press any key on your remote while your language is lit.", TEXT, bgAt(530))
+	centred(c, f["body"], 576, arabic.visual("اضغط أي زر في الريموت عندما تضيء لغتك."), TEXT, bgAt(576))
 
 
 def panel(c, f, title, step, headline, lines=(), footer="", model="X5M", tone=ACCENT):

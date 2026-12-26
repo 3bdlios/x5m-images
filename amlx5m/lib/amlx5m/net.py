@@ -3,6 +3,7 @@
 """Network in the recovery: Ethernet with DHCP (Wi-Fi follows with its driver)."""
 import os
 import subprocess
+import time
 
 from . import storage
 
@@ -36,6 +37,24 @@ def status(iface):
 	return carrier, address(iface)
 
 
+def connect(log=print, wait=10):
+	"""Cable: switches the port on (without that the kernel reports no cable), waits for the
+	link and asks for an address. Returns the address or ""."""
+	iface = ethernet()
+	if not iface:
+		return ""
+	if address(iface):
+		return address(iface)
+	subprocess.run(["ip", "link", "set", iface, "up"], capture_output=True)
+	end = time.monotonic() + wait
+	while not status(iface)[0]:
+		if time.monotonic() > end:
+			log(f"net: {iface}: no cable")
+			return ""
+		time.sleep(0.2)
+	return dhcp(iface, log=log)
+
+
 def dhcp(iface, log=print, seconds=10):
 	"""Brings the interface up and asks for an address. Returns the address or ""."""
 	subprocess.run(["ip", "link", "set", iface, "up"], capture_output=True)
@@ -47,7 +66,6 @@ def dhcp(iface, log=print, seconds=10):
 
 def setClock(log=print):
 	"""TLS needs the right date: the box has no RTC battery, the initramfs may run in 1970."""
-	import time
 	if time.gmtime().tm_year >= 2025:
 		return True
 	for server in ("time.google.com", "pool.ntp.org", "time.cloudflare.com"):

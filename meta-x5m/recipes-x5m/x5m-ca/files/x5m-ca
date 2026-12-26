@@ -1,0 +1,46 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides: x5m-ca
+# Required-Start: $local_fs
+# Default-Start: S
+# Default-Stop:
+# Short-Description: X5M SC2 hardware CA for every installed softcam
+### END INIT INFO
+# The S905X5M descrambler needs the key device (x5m_seckey.ko) and the CA bridge
+# library in the softcam. Softcam packages ship plain start scripts: give each one
+# both lines once, at boot and (inotifyd) as soon as a softcam is installed.
+MARK='# X5M SC2 CA'
+PIDFILE=/run/x5m-ca-watch.pid
+
+patch() { # $1: softcam start script; true when the lines were added now
+ case "$1" in */softcam.None|*.before-*|*.bak|*/softcam) return 1 ;; esac
+ [ -f "$1" ] && [ ! -L "$1" ] || return 1
+ grep -q "^$MARK" "$1" && return 1
+ sed -i "1a\\
+$MARK\\
+[ -c /dev/key ] || modprobe x5m_seckey 2>/dev/null\\
+case \" \$LD_PRELOAD \" in *libx5m-ca-sc2*) ;; *) export LD_PRELOAD=\"/usr/lib/x5m/ca/libx5m-ca-sc2.so\${LD_PRELOAD:+ \$LD_PRELOAD}\" ;; esac" "$1"
+ echo "X5M: SC2 CA added to $1"
+}
+
+case "${1:-start}" in
+start)
+ [ "$(uname -r)" = 5.15.196 ] || exit 0
+ [ -c /dev/key ] || modprobe x5m_seckey
+ for s in /etc/init.d/softcam.*; do patch "$s"; done
+ if ! { [ -r $PIDFILE ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; }; then
+  inotifyd "$0" /etc/init.d:wy >/dev/null 2>&1 &
+  echo $! > $PIDFILE
+ fi
+ ;;
+stop)
+ [ -r $PIDFILE ] && kill "$(cat $PIDFILE)" 2>/dev/null; rm -f $PIDFILE
+ ;;
+w|y) # inotifyd: $2 directory, $3 file just written or moved in
+ case "$3" in softcam.*) ;; *) exit 0 ;; esac
+ patch "$2/$3" || exit 0
+ # the running softcam started without the library: start it again
+ [ "$(readlink -f /etc/init.d/softcam)" = "$2/$3" ] && { sleep 2; /etc/init.d/softcam restart; } >/dev/null 2>&1 &
+ ;;
+esac
+exit 0

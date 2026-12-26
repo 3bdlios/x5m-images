@@ -1,0 +1,25 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides: x5m-frontpanel
+# Required-Start: $local_fs udev
+# Default-Start: S
+# Default-Stop:
+# Short-Description: X5M front display, as the box's own Android drives it
+### END INIT INFO
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M. Copyright 2026 FARES3NZI.
+# A display named by the device tree loads x5m_display by itself; otherwise the
+# controller and its pins come from the box's Android (/usr/lib/x5m/frontpanel.py).
+case "${1:-start}" in
+start)
+	[ "$(uname -r)" = 5.15.196 ] || exit 0
+	[ -e /dev/dbox/lcd0 ] && exit 0
+	args=$(/usr/bin/python3 /usr/lib/x5m/frontpanel.py)
+	[ -n "$args" ] || exit 0
+	[ -d /proc/stb ] || args="$args make_stb=1"
+	modprobe x5m_display $args
+	;;
+stop)
+	;;
+esac
+exit 0

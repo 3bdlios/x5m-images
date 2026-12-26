@@ -1,0 +1,62 @@
+{
+  "owner": "FARES3NZI",
+  "copyright": "Copyright © 2026 FARES3NZI",
+  "scope": "X5M integration and modifications only; upstream notices and licenses retained",
+  "method": "Non-allocated ELF section .x5m.copyright; code, data, program headers and load addresses unchanged. ELF section-table offset/count metadata updated.",
+  "files": [
+    {
+      "path": "/usr/lib/x5m/ca/libx5m-ca-sc2.so",
+      "original_sha256": "8673d6959f464c16318cb7541296b68198e58af53a359c8b622dd5c66df2d338",
+      "attributed_sha256": "ed7f0b95b818a35b32bfef580a963465732fb10f1e13d165224d3bfe103d1453",
+      "original_size": 8264,
+      "attributed_size": 8504,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    },
+    {
+      "path": "/usr/lib/x5m/ca/x5m_seckey.ko",
+      "original_sha256": "602b23aca3e581cf175ed18cf065620052143fb88cd02b092e22f1bb8b20d3d5",
+      "attributed_sha256": "2ad1372484df5a0983acb4da1a445ab00c0689f81e5ed0e9974e579e578ec296",
+      "original_size": 656016,
+      "attributed_size": 655144,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    },
+    {
+      "path": "/usr/lib/x5m/gx1137/gx1137_x5m.ko",
+      "original_sha256": "99a45e0efb9b2bdc166195a08d05b3021eb3350c8f2da427ad27026643da95cf",
+      "attributed_sha256": "e680e761a1e7ec747364c33624ddf0cf8f720b311b22c18029eb7e75d745e8d9",
+      "original_size": 694792,
+      "attributed_size": 694880,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    },
+    {
+      "path": "/usr/lib/x5m/gx1137/x5m_nim.ko",
+      "original_sha256": "d4413f3c32029617fffddde049f9414919f2ea1ba29032a9076cecb876b1f46f",
+      "attributed_sha256": "e2e5e3dd367f8e571480888112d6ff2ca743cd3626a0280162919064460b0149",
+      "original_size": 233136,
+      "attributed_size": 233152,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    },
+    {
+      "path": "/usr/lib/x5m/libx5m-audio-route.so",
+      "original_sha256": "46d9d8e9d319016914a336a19a1148999288ba307a8b1eb95d26c8d792ab5955",
+      "attributed_sha256": "578c0ce1e893e608250de848ae031268ff0e914e02c15cbf86ec8dbb65e99358",
+      "original_size": 3368,
+      "attributed_size": 3624,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    },
+    {
+      "path": "/usr/lib/x5m/libx5m-grab.so",
+      "original_sha256": "d267f13a7717b3675011384c8b5e079a98bcfc28bf20633c929a4391a9e706b8",
+      "attributed_sha256": "df2480e3b28fbcba993e8d18958046725677194049c389aadb1fbf0036b684c2",
+      "original_size": 7160,
+      "attributed_size": 7384,
+      "allocated_sections_identical": true,
+      "loadable_content_identical_except_section_table_header_metadata": true
+    }
+  ]
+}

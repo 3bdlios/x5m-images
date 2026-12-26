@@ -1,0 +1,13 @@
+{
+ "rootfs": "tmp/deploy/images/x5m/openatv-8.0.1-x5m-DATE.tar.bz2",
+ "kernel": "boot/kernel.img",
+ "recovery": "boot/recovery.img",
+ "dtb": "boot/dtb-600.img",
+ "dtb_original": "boot/dtb-original.img",
+ "amlx5m_id": "boot/amlx5m.id",
+ "script": "boot/script",
+ "bootconfig": "boot/bootconfig.txt",
+ "work": "work",
+ "image_name": "openatv-8.0.1-x5m-DATE.img",
+ "output": "openatv-8.0.1-x5m-DATE.img.zip"
+}

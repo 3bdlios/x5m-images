@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+"""Start of the box from the SD card or USB stick after the power was cut.
+
+	x5m-autostart [status | check | on | off]
+
+The vendor U-Boot starts Android at power-on. "on" puts one step before that: with an amlx5m
+medium in the box (SD card, then USB) it is started, without one Android starts as before; a
+plain restart of Android stays in Android. This is the only thing written to the internal
+memory: the U-Boot environment (64 KiB), on the user's request, with a copy of the old one.
+"off" puts the vendor's own start back. "check" shows what "on" would write.
+"""
+import fcntl
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+
+ENV = "/dev/env"
+SIZE = 0x10000
+BOOT = "/dev/block/by-name/bootoptions"
+BACKUP = "/etc/x5m"
+BLKROSET, BLKROGET = 0x125D, 0x125E
+SAVED = "x5m_bootcmd"
+# The same steps as recovery_from_fat_dev of the vendor, for our medium only.
+TRY = ("if fatload ${x5m_if} ${x5m_n} ${loadaddr_kernel} amlx5m/amlx5m.id; then "
+       "if fatload ${x5m_if} ${x5m_n} ${loadaddr_kernel} recovery.img; then "
+       "if fatload ${x5m_if} ${x5m_n} ${dtb_mem_addr} dtb.img; then "
+       "setenv bootargs ${bootargs} ${fs_type}; bootm ${loadaddr_kernel}; fi; fi; fi;")
+START = ("if test ${reboot_mode} = normal; then echo x5m: Android restart; else "
+         "setenv x5m_n 0; setenv x5m_if mmc; if mmcinfo; then run x5m_try; fi; "
+         "setenv x5m_if usb; if usb start 0; then run x5m_try; "
+         "setenv x5m_n 1; run x5m_try; setenv x5m_n 2; run x5m_try; setenv x5m_n 3; run x5m_try; fi; fi;")
+OURS = {"x5m_try": TRY, "x5m_start": START}
+
+
+class Refused(Exception):
+	pass
+
+
+def read():
+	with open(ENV, "rb") as f:
+		raw = f.read(SIZE)
+	if len(raw) != SIZE or struct.unpack_from("<I", raw)[0] != zlib.crc32(raw[4:]):
+		raise Refused("the U-Boot environment of this box has an unknown format")
+	pairs = [tuple(e.decode("latin-1").split("=", 1)) for e in raw[4:].split(b"\0\0", 1)[0].split(b"\0") if b"=" in e]
+	if blob(pairs) != raw:
+		raise Refused("the U-Boot environment of this box is not written the usual way")
+	return raw, pairs
+
+
+def blob(pairs):
+	body = b"".join(f"{k}={v}".encode("latin-1") + b"\0" for k, v in pairs) + b"\0"
+	if len(body) > SIZE - 4:
+		raise Refused("the U-Boot environment is full")
+	body = body.ljust(SIZE - 4, b"\0")
+	return struct.pack("<I", zlib.crc32(body)) + body
+
+
+def isOn(pairs):
+	values = dict(pairs)
+	return values.get("bootcmd", "").startswith("run x5m_start;") and all(values.get(k) == v for k, v in OURS.items())
+
+
+def switchedOff(pairs):
+	values = dict(pairs)
+	original = values.get(SAVED)
+	if values.get("bootcmd", "").startswith("run x5m_start;") and not original:
+		raise Refused("the vendor's start command is missing")
+	pairs = [(k, original if original and k == "bootcmd" else v) for k, v in pairs]
+	return [(k, v) for k, v in pairs if k != SAVED and k not in OURS]
+
+
+def switchedOn(pairs):
+	pairs = switchedOff(pairs)
+	values = dict(pairs)
+	# U-Boot's commands cannot be tried from Linux: the vendor's own variables show them.
+	vendor = values.get("recovery_from_fat_dev", "")
+	need = {"bootcmd": "storeboot", "recovery_from_sdcard": "mmcinfo", "recovery_from_udisk": "usb start 0",
+	        "switch_bootmode": "${reboot_mode} = normal", "loadaddr_kernel": "0x"}
+	missing = [k for k, v in need.items() if v not in values.get(k, "")]
+	missing += [v for v in ("fatload ${fatload_dev} 0 ${loadaddr} recovery.img", "fatload ${fatload_dev} 0 ${dtb_mem_addr} dtb.img",
+	                        "setenv loadaddr ${loadaddr_kernel}", "bootm ${loadaddr}") if v not in vendor]
+	if missing:
+		raise Refused("the U-Boot of this box is another one (%s)" % ", ".join(missing))
+	new = [(k, "run x5m_start; " + v if k == "bootcmd" else v) for k, v in pairs]
+	return sorted(new + [(SAVED, values["bootcmd"])] + list(OURS.items())) if pairs == sorted(pairs) else \
+		new + [(SAVED, values["bootcmd"])] + list(OURS.items())
+
+
+def keep(raw):
+	"""A copy of the environment, in the image and on the boot partition; never overwritten."""
+	name = "uboot-env-%08x.bin" % zlib.crc32(raw)
+
+	def put(folder):
+		os.makedirs(folder, exist_ok=True)
+		path = os.path.join(folder, name)
+		if not os.path.exists(path):
+			with open(path + ".new", "wb") as f:
+				f.write(raw)
+				f.flush()
+				os.fsync(f.fileno())
+			os.replace(path + ".new", path)
+		with open(path, "rb") as f:
+			if f.read() != raw:
+				raise Refused("the copy of the old environment is damaged: " + path)
+	put(BACKUP)
+	where = tempfile.mkdtemp(prefix="x5m-autostart.")
+	try:
+		subprocess.run(["mount", "-t", "vfat", os.path.realpath(BOOT), where], check=True)
+		try:
+			put(os.path.join(where, "amlx5m"))
+		finally:
+			subprocess.run(["umount", where], check=True)
+	finally:
+		os.rmdir(where)
+	return os.path.join(BACKUP, name)
+
+
+def readOnly(node, value=None):
+	"""The read-only flag of a block device; with a value it is set."""
+	fd = os.open(node, os.O_RDONLY)
+	try:
+		if value is not None:
+			fcntl.ioctl(fd, BLKROSET, struct.pack("i", value))
+		return struct.unpack("i", fcntl.ioctl(fd, BLKROGET, struct.pack("i", 0)))[0]
+	finally:
+		os.close(fd)
+
+
+def put(data):
+	"""Writes data to the environment; True when it reads back the same from the eMMC."""
+	try:
+		with open(ENV, "r+b", buffering=0) as f:
+			if f.write(data) != len(data):
+				return False
+			os.fsync(f.fileno())
+			os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+		with open(ENV, "rb", buffering=0) as f:
+			return f.read(SIZE) == data
+	except OSError as error:
+		print(f"x5m-autostart: {error}", file=sys.stderr)
+		return False
+
+
+def write(old, new):
+	"""Writes the environment; the old one goes back if it does not read back the same.
+
+	amlx5m keeps the whole eMMC read-only. Only the lock of the disk and the one of the env
+	partition open for the write; every other partition must keep its own."""
+	base = os.path.dirname(os.path.realpath("/sys/class/block/" + os.path.basename(ENV)))
+	disk = "/dev/" + os.path.basename(base)
+	was = [(node, readOnly(node)) for node in (disk, ENV)]
+	try:
+		for node, _ in was:
+			readOnly(node, 0)
+		if was[0][1]:
+			for name in os.listdir(base):
+				flag = os.path.join(base, name, "ro")
+				if name != os.path.basename(ENV) and os.path.exists(os.path.join(base, name, "partition")):
+					with open(flag) as f:
+						if f.read().strip() != "1":
+							raise Refused(f"the partition {name} is not locked, nothing written")
+		if put(new):
+			return
+		if put(old):
+			raise Refused("not written: the old environment is back")
+		raise Refused("the environment cannot be written; keep the box on and restore the copy")
+	finally:
+		for node, value in reversed(was):
+			readOnly(node, value)
+
+
+def main(action):
+	raw, pairs = read()
+	if action == "status":
+		print("on" if isOn(pairs) else "off")
+		return
+	if action == "off":
+		new = switchedOff(pairs)
+	else:
+		new = switchedOn(pairs)
+	if action == "check":
+		before, after = dict(pairs), dict(new)
+		for key in sorted(set(before) | set(after)):
+			if before.get(key) != after.get(key):
+				print(f"{key}\n  - {before.get(key)}\n  + {after.get(key)}")
+		data = blob(new)
+		print("size", len(data), "used", sum(len(k) + len(v) + 2 for k, v in new), "off gives the original back:", blob(switchedOff(new)) == blob(switchedOff(pairs)))
+		return
+	if new != pairs:
+		print("copy of the old environment:", keep(raw))
+		write(raw, blob(new))
+	print("on" if isOn(read()[1]) else "off")
+
+
+if __name__ == "__main__":
+	action = sys.argv[1] if len(sys.argv) > 1 else "status"
+	if action not in ("status", "check", "on", "off"):
+		sys.exit(__doc__.strip())
+	try:
+		main(action)
+	except (Refused, OSError, subprocess.CalledProcessError) as error:
+		sys.exit(f"x5m-autostart: {error}")

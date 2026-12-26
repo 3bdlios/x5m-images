@@ -1,0 +1,26 @@
+From: FARES3NZI
+Subject: [PATCH] avswitch: no HDR10 and HLG setting on the X5M
+
+The file config of the HDMI driver of this kernel takes test commands: every value starting
+with hlg sends HLG to the TV at once, one starting with hdr HDR10. Enigma2 wrote hdr10-2 and
+hlg-2 ("controlled by HDMI") at every start, and the TV showed SDR channels as HLG. The
+driver changes to HDR and HLG by itself with the picture.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Inappropriate [X5M image]
+
+diff --git a/lib/python/Components/AVSwitch.py b/lib/python/Components/AVSwitch.py
+index ccfb8a8342..91012cd41d 100644
+--- a/lib/python/Components/AVSwitch.py
++++ b/lib/python/Components/AVSwitch.py
+@@ -464,7 +464,8 @@ def InitAVSwitch():
+ 		config.av.sync_mode.addNotifier(setSyncMode)
+ 	else:
+ 		config.av.sync_mode = ConfigNothing()
+-	AMLHDRSupport = exists("/sys/class/amhdmitx/amhdmitx0/config")
++	# X5M: this file sends a test signal there ("hlg..." is HLG at once, whatever is on). The driver follows the picture by itself.
++	AMLHDRSupport = exists("/sys/class/amhdmitx/amhdmitx0/config") and MACHINEBUILD != "x5m"
+ 	BoxInfo.setItem("haveamlhdrsupport", AMLHDRSupport)
+ 	if AMLHDRSupport:
+ 		def setAMLHDR10(configElement):

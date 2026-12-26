@@ -1,0 +1,249 @@
+Subject: the disk the system starts from is never formatted, erased or used for swap
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/lib/python/Components/Storage.py
++++ b/lib/python/Components/Storage.py
+@@ -7,6 +7,7 @@
+ from glob import glob
+ from os import listdir, mkdir, rmdir, unlink
+ from os.path import exists, ismount, join, realpath
++from re import fullmatch
+ from shutil import which
+ from string import ascii_letters, digits
+ 
+@@ -18,6 +19,24 @@
+ EXPANDER_MOUNT = ".FlashExpander"
+ 
+ 
++def bootDisk():
++	"""Name of the disk the running system starts from (sda, mmcblk1), "" when it is unknown."""
++	disk = ""
++	for parts in getProcMountsNew():
++		if len(parts) > 1 and parts[1] == "/":
++			match = fullmatch(r"/dev/(?:(mmcblk\d+)p\d+|(sd[a-z]+)\d+)", parts[0])
++			disk = (match.group(1) or match.group(2)) if match else ""
++	return disk
++
++
++def isBootSystem(disk, devicePoint):
++	"""True for the boot disk as a whole and its partitions 1 to 3 (boot, kernel, slots). Partition 4 is the media disk."""
++	if not disk or disk != bootDisk():
++		return False
++	match = fullmatch(r"/dev/(?:mmcblk\d+p|sd[a-z]+)(\d+)", devicePoint)
++	return match is None or int(match.group(1)) < 4
++
++
+ class StorageDevice():
+ 	def __init__(self, deviceData):
+ 		self.deviceData = {key: value for key, value in deviceData.items()}
+@@ -56,6 +75,8 @@
+ 				return parts[1]
+ 
+ 	def createWipeJob(self, options=None):
++		if isBootSystem(self.disk, self.devicePoint):
++			raise ValueError(_("This is the system the receiver starts from. It can't be formatted or erased."))
+ 		options = options or {}
+ 		uuids = options.get("uuids") or {}
+ 		debug = options.get("debug")
+@@ -79,6 +100,8 @@
+ 		return job
+ 
+ 	def createFormatJob(self, options):
++		if isBootSystem(self.disk, self.devicePoint):
++			raise ValueError(_("This is the system the receiver starts from. It can't be formatted or erased."))
+ 		debug = options.get("debug")
+ 		fsType = options.get("fsType", "ext4")
+ 		label = options.get("label")
+@@ -125,6 +148,8 @@
+ 		return job
+ 
+ 	def createInitializeJob(self, options=None):
++		if isBootSystem(self.disk, self.devicePoint):
++			raise ValueError(_("This is the system the receiver starts from. It can't be formatted or erased."))
+ 		options = options or {}
+ 		debug = options.get("debug")
+ 		partitions = options.get("partitions") or []
+--- a/lib/python/Screens/DeviceManager.py
++++ b/lib/python/Screens/DeviceManager.py
+@@ -16,7 +16,7 @@
+ from Components.Console import Console
+ from Components.Harddisk import harddiskmanager
+ from Components.Label import Label
+-from Components.Storage import EXPANDER_MOUNT, StorageDevice, cleanMediaDirs, getProcMountsNew
++from Components.Storage import EXPANDER_MOUNT, StorageDevice, cleanMediaDirs, getProcMountsNew, isBootSystem
+ from Components.SystemInfo import BoxInfo
+ from Components.Task import job_manager
+ from Components.Sources.List import List
+@@ -556,6 +556,8 @@
+ 				devicePixmap = LoadPixmap(resolveFilename(SCOPE_GUISKIN, self.DEVICE_TYPES[storageDevice.get("deviceType")][self.DEVICE_TYPES_ICON]))
+ 				deviceName = self.DEVICE_TYPES[storageDevice.get("deviceType")][self.DEVICE_TYPES_NAME]
+ 				des = f"{deviceName}{storageDevice.get("model")}"
++			if isBootSystem(storageDevice.get("disk"), storageDevice.get("devicePoint")):
++				des = f"{des} - {_("System")}"
+ 			#        0          1           2    3             4       5        6          7     8          9         10           11          12     13              14
+ 			# res = (selection, deviceName, des, devicePixmap, mountP, deviceP, isMounted, UUID, UUIDMount, devMount, knownDevice, deviceType, model, deviceLocation, description)
+ 			#      0   1                  2                        3    4     5          6             7                                8                                 9                               10
+@@ -836,6 +838,9 @@
+ 			storageDevice = StorageDevice(storageDevice)
+ 			if storageDevice.FlashExpander:
+ 				return
++			if not storageDevice.isUnknown and isBootSystem(storageDevice.disk, storageDevice.devicePoint):
++				self.session.open(MessageBox, _("This is the system the receiver starts from. It can't be formatted or erased."), MessageBox.TYPE_INFO, timeout=10)
++				return
+ 			if storageDevice.isUnknown:
+ 				fstab = fileReadLines("/etc/fstab", default=[], source=MODULE_NAME)
+ 				fstabNew = []
+--- a/lib/python/Screens/FlashExpander.py
++++ b/lib/python/Screens/FlashExpander.py
+@@ -6,6 +6,7 @@
+ from Components.config import ConfigSelection, ConfigSubsection, ConfigText, config
+ from Components.Console import Console
+ from Components.Harddisk import harddiskmanager
++from Components.Storage import bootDisk
+ from Components.SystemInfo import BoxInfo
+ from Components.Sources.StaticText import StaticText
+ from Screens.HarddiskSetup import HarddiskSelection
+@@ -346,7 +347,7 @@
+ 		for (name, hdd) in harddiskmanager.HDDList():
+ 			print("[FlashExpander] DEBUG: HDDList", hdd.device, hdd.dev_path)
+ 			uuid, device = uuids.get(hdd.device, (None, None))
+-			if uuid:
++			if uuid and hdd.device != bootDisk():
+ 				self.deviceData[uuid] = (device, name)
+ 
+ 		print("[FlashExpander] DEBUG: self.deviceData", self.deviceData)
+--- a/lib/python/Screens/HarddiskSetup.py
++++ b/lib/python/Screens/HarddiskSetup.py
+@@ -1,7 +1,7 @@
+ from Components.ActionMap import ActionMap
+ from Components.Harddisk import harddiskmanager
+ from Components.MenuList import MenuList
+-from Components.Storage import StorageDevice
++from Components.Storage import StorageDevice, bootDisk
+ from Components.Task import job_manager
+ from Screens.MessageBox import MessageBox
+ from Screens.Screen import Screen
+@@ -12,11 +12,13 @@
+ 		Screen.__init__(self, session)
+ 		self.curentservice = None
+ 		self.setTitle(_("Format Storage Device"))
+-		if harddiskmanager.HDDCount() == 0:
++		disk = bootDisk()  # Never offered: the system runs from it.
++		hddList = [x for x in harddiskmanager.HDDList() if x[1].device != disk]
++		if not hddList:
+ 			tlist = [(_("no storage devices found"), 0)]
+ 			self["hddlist"] = MenuList(tlist)
+ 		else:
+-			self["hddlist"] = MenuList(harddiskmanager.HDDList())
++			self["hddlist"] = MenuList(hddList)
+ 
+ 		self["actions"] = ActionMap(["OkCancelActions"],
+ 		{
+--- a/lib/python/Screens/MultiBootManager.py
++++ b/lib/python/Screens/MultiBootManager.py
+@@ -10,6 +10,7 @@
+ from Components.config import ConfigInteger, ConfigSelection
+ from Components.Console import Console
+ from Components.Harddisk import harddiskmanager
++from Components.Storage import bootDisk
+ from Components.Label import Label
+ from Components.SystemInfo import BoxInfo, getBoxDisplayName
+ from Components.Sources.StaticText import StaticText
+@@ -1284,7 +1285,7 @@
+ 			self.deviceData = {}
+ 
+ 			for (name, hdd) in harddiskmanager.HDDList():
+-				if any(hdd.dev_path.startswith(black) for black in blacklist) or hdd.dev_path.startswith("/dev/romblock"):
++				if any(hdd.dev_path.startswith(black) for black in blacklist) or hdd.dev_path.startswith("/dev/romblock") or hdd.device == bootDisk():
+ 					continue
+ 
+ 				deviceID = hdd.dev_path.split("/")[-1]
+@@ -1691,7 +1692,7 @@
+ 			self.deviceData = {}
+ 			for name, hdd in harddiskmanager.HDDList():
+ 				diskPath = self.diskPath(hdd.dev_path)
+-				if not diskPath or diskPath in blacklist or diskPath in protectedDevices or hdd.dev_path.startswith("/dev/romblock"):
++				if hdd.device == bootDisk() or not diskPath or diskPath in blacklist or diskPath in protectedDevices or hdd.dev_path.startswith("/dev/romblock"):
+ 					continue
+ 				deviceID = diskPath.rsplit("/", 1)[-1]
+ 				self.deviceData[deviceID] = (diskPath, name)
+@@ -1873,7 +1874,7 @@
+ 			self.deviceData = {}
+ 
+ 			for (name, hdd) in harddiskmanager.HDDList():
+-				if any(hdd.dev_path.startswith(black) for black in blacklist) or hdd.dev_path.startswith("/dev/romblock"):
++				if any(hdd.dev_path.startswith(black) for black in blacklist) or hdd.dev_path.startswith("/dev/romblock") or hdd.device == bootDisk():
+ 					continue
+ 
+ 				deviceID = hdd.dev_path.split("/")[-1]
+--- a/lib/python/Screens/WizardStart.py
++++ b/lib/python/Screens/WizardStart.py
+@@ -12,7 +12,7 @@
+ from Components.NetworkManager import networkManager
+ from Components.Opkg import OpkgComponent
+ from Components.Pixmap import Pixmap
+-from Components.Storage import EXPANDER_MOUNT
++from Components.Storage import EXPANDER_MOUNT, bootDisk
+ from Components.SystemInfo import BoxInfo
+ from Screens.FlashExpander import MOUNT_DEVICE, MOUNT_FILESYSTEM, MOUNT_MOUNTPOINT
+ from Screens.HarddiskSetup import HarddiskSelection
+@@ -246,7 +246,7 @@
+ 
+ 		for (name, hdd) in harddiskmanager.HDDList():
+ 			uuid, device = uuids.get(hdd.device, (None, None))
+-			if uuid:
++			if uuid and hdd.device != bootDisk():
+ 				self.deviceData[uuid] = (device, name)
+ 
+ 		print(f"[WizardStart] DEBUG readSwapDevicesCallback: {str(self.deviceData)}")
+--- a/po/ar.po
++++ b/po/ar.po
+@@ -6296,7 +6296,7 @@
+ msgstr "الجهاز"
+ 
+ msgid "Device Manager"
+-msgstr "مدير الأجهزة"
++msgstr "مدير التخزين والهارديسكات"
+ 
+ msgid "Device Manager Actions"
+ msgstr ""
+@@ -9093,7 +9093,7 @@
+ msgstr ""
+ 
+ msgid "Format Storage Device"
+-msgstr ""
++msgstr "تهيئة جهاز التخزين"
+ 
+ msgid "Formatting storage device..."
+ msgstr ""
+@@ -21605,9 +21605,8 @@
+ msgstr ""
+ 
+ #
+-#, fuzzy
+ msgid "Storage Devices"
+-msgstr "قائمة أجهزة التخزين"
++msgstr "التخزين والهارديسكات"
+ 
+ msgid "Storage device"
+ msgstr ""
+@@ -25558,7 +25557,7 @@
+ msgstr ""
+ 
+ msgid "Wipe Storage Device"
+-msgstr ""
++msgstr "مسح جهاز التخزين بالكامل"
+ 
+ msgid "Wiping storage device..."
+ msgstr ""
+@@ -26728,6 +26727,10 @@
+ msgid "®"
+ msgstr "®"
+ 
++
++msgid "This is the system the receiver starts from. It can't be formatted or erased."
++msgstr "هذا هو النظام الذي يقلع منه الجهاز، ولا يمكن تهيئته أو مسحه."
++
+ #~ msgid "%-H:%M:%S"
+ #~ msgstr "%-H:%M:%S"
+ 

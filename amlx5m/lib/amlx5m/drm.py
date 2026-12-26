@@ -347,6 +347,15 @@ class Output:
 		finally:
 			self.lib.drmModeAtomicFree(req)
 
+	def shownBuffer(self):
+		"""The buffer the OSD plane shows now (0: none)."""
+		plane = self.lib.drmModeGetPlane(self.fd, self.plane)
+		if not plane:
+			return 0
+		fb = plane.contents.fb_id
+		self.lib.drmModeFreePlane(plane)
+		return fb
+
 	def flip(self, fb, width, height):
 		"""Shows another buffer of the same size in the running mode."""
 		_, w, h = self.current

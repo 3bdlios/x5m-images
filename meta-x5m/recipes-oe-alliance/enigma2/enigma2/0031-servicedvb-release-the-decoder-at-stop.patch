@@ -1,0 +1,29 @@
+From: FARES3NZI
+Subject: [PATCH] servicedvb: a stopped service releases its decoder
+
+The decoder of a stopped service ran on as long as anything still held the service, such as
+a plugin that keeps the service it was started on: the picture of the old channel stayed on
+the screen with the sound of the new one.
+
+Copyright 2026 FARES3NZI (this change).
+Signed-off-by: FARES3NZI
+Upstream-Status: Pending
+
+diff --git a/lib/service/servicedvb.cpp b/lib/service/servicedvb.cpp
+index abd9e3fe09..b21fcc1459 100644
+--- a/lib/service/servicedvb.cpp
++++ b/lib/service/servicedvb.cpp
+@@ -2286,6 +2286,13 @@ RESULT eDVBServicePlay::stop()
+ 
+ 	m_nownext_timer->stop();
+ 	m_event((iPlayableService*)this, evStopped);
++
++	// Whoever still holds this service must not keep its picture on the screen (and its
++	// decoder busy) while the next one plays.
++	m_video_event_connection = 0;
++	if (m_cue)
++		m_cue->setDecodingDemux(0, 0);
++	m_decoder = 0;
+ 	return 0;
+ }
+ 

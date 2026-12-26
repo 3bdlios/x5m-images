@@ -6,8 +6,8 @@ Files in the root of the boot partition (the names Enigma2's MultiBoot and ofgwr
   STARTUP_1 .. STARTUP_4  one line per slot: "root=UUID=<data> rootsubdir=linuxrootfsN
                           kernel=<partition 2> kernelpolicy=slot1 rootfstype=ext4 rw rootwait"
   STARTUP                 the next start: a copy of one of the others
-  STARTUP_ANDROID         "bootcmd=amlx3sd android" (Enigma2 writes it to STARTUP for Android)
-  STARTUP_RECOVERY        "bootcmd=amlx3sd recovery"
+  STARTUP_ANDROID         "bootcmd=amlx5m android" (Enigma2 writes it to STARTUP for Android)
+  STARTUP_RECOVERY        "bootcmd=amlx5m recovery"
   cmdline.txt             the record of the slot that ran last
   bootconfig.txt          "timeout=<seconds>" of the boot menu (0: no menu)
 """
@@ -68,7 +68,8 @@ class Settings:
 		self._write(self.path("bootconfig.txt"), "\n".join(lines) + "\n")
 
 	def language(self):
-		return self.get("language", "en")
+		"""The chosen language, "" if none was chosen yet (first start)."""
+		return self.get("language", "")
 
 	# -- start records
 
@@ -106,8 +107,8 @@ class Settings:
 				new = re.sub(r"root=UUID=\S+", f"root=UUID={dataUuid}", new)
 			if new != record or not os.path.exists(self.path(name)):
 				self._write(self.path(name), new + "\n")
-		for name, text in (("STARTUP_ANDROID", "bootcmd=amlx3sd android"), ("STARTUP_RECOVERY", "bootcmd=amlx3sd recovery")):
-			if not os.path.exists(self.path(name)):
+		for name, text in (("STARTUP_ANDROID", "bootcmd=amlx5m android"), ("STARTUP_RECOVERY", "bootcmd=amlx5m recovery")):
+			if self.record(name) != text:	# also a record of an earlier boot system
 				self._write(self.path(name), text + "\n")
 		current = self.record("STARTUP")
 		if self.slotOf(current) in SLOTS:

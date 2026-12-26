@@ -1,0 +1,76 @@
+Subject: X5M: zap mode (black or hold screen) and HDMI HDR type
+SPDX-License-Identifier: GPL-2.0-only
+
+--- a/data/setup.xml
++++ b/data/setup.xml
+@@ -1555,7 +1555,7 @@
+ 		<item level="0" text="HDMI color depth" description="Select the color depth to be used with the HDMI attached UHD capable TV/monitor." requires="havehdmicolordepth">config.av.hdmicolordepth</item>
+ 		<if requires="havehdmihdrtype">
+ 			<item level="0" text="HDMI HDR Type" description="Select the HDR mode to be used for the HDMI attached UHD capable TV/monitor.">config.av.hdmihdrtype</item>
+-			<if conditional="config.av.hdmihdrtype.value == 'auto'">
++			<if conditional="config.av.hdmihdrtype.value == 'auto' and config.av.hdmihdrtype_switch.value != ''">
+ 				<item level="1" text="Switch HDR type by content" description="When enabled, switch the HDMI HDR type (HDR10, HLG or SDR) to match the HDR information of the current video." indent="1">config.av.hdmihdrtype_switch</item>
+ 				<item level="1" text="Colorimetry for HDR content" description="Select the HDMI colorimetry to be used while HDR content is shown. This option is only used if 'HDMI colorimetry' is set to 'Auto'." requires="havecolorimetry;config.av.hdmihdrtype_switch" conditional="config.av.hdmicolorimetry.value == 'auto'" indent="1">config.av.hdmicolorimetry_hdr</item>
+ 			</if>
+--- a/lib/python/Components/AVSwitch.py
++++ b/lib/python/Components/AVSwitch.py
+@@ -491,8 +491,25 @@
+ 		config.av.amlhlg_support = ConfigNothing()
+ 	hdrType = fileReadLine("/proc/stb/video/hdmi_hdrtype", default=None, source=MODULE_NAME)
+ 	hdrType = hdrType.split() if hdrType else False
+-	BoxInfo.setItem("havehdmihdrtype", hdrType)
+-	if hdrType:
++	hdrPath = "/sys/module/aml_media/parameters"
++	x5mHDRType = MACHINEBUILD == "x5m" and exists(join(hdrPath, "force_output"))
++	BoxInfo.setItem("havehdmihdrtype", hdrType or x5mHDRType)
++	if x5mHDRType:
++		# X5M: the driver follows the picture ("auto") or converts everything to one type. BT.709 goes with SDR, BT.2020 with HDR.
++		def setX5MHDRType(configElement):
++			output = {"none": "1", "hdr10": "3", "hlg": "5"}.get(configElement.value, "0")
++			fileWriteLine(join(hdrPath, "force_output"), output, source=MODULE_NAME)
++			fileWriteLine(join(hdrPath, "hdr_policy"), "1" if output == "0" else "2", source=MODULE_NAME)
++
++		config.av.hdmihdrtype = ConfigSelection(default="auto", choices=[
++			("auto", _("Auto")),
++			("none", "SDR (BT.709)"),
++			("hdr10", "HDR10 (BT.2020)"),
++			("hlg", "HLG (BT.2020)")
++		])
++		config.av.hdmihdrtype.addNotifier(setX5MHDRType)
++		config.av.hdmihdrtype_switch = ConfigNothing()
++	elif hdrType:
+ 		def setHDRType(configElement):
+ 			fileWriteLine("/proc/stb/video/hdmi_hdrtype", configElement.value, source=MODULE_NAME)
+ 
+--- a/lib/python/Components/SystemInfo.py
++++ b/lib/python/Components/SystemInfo.py
+@@ -772,7 +772,7 @@
+ BoxInfo.setItem("WakeOnLAN", fileCheck("/proc/stb/power/wol") or fileCheck("/proc/stb/fp/wol") or fileCheck("/proc/stb/fp/phy_powered"))
+ BoxInfo.setItem("WakeOnLANType", getWakeOnLANType(BoxInfo.getItem("WakeOnLAN")))
+ BoxInfo.setItem("XcoreVFD", MODEL in ("xc7346", "xc7439"))
+-BoxInfo.setItem("ZapMode", fileCheck("/proc/stb/video/zapmode") or fileCheck("/proc/stb/video/zapping_mode"))
++BoxInfo.setItem("ZapMode", fileCheck("/proc/stb/video/zapmode") or fileCheck("/proc/stb/video/zapping_mode") or (MACHINEBUILD == "x5m" and fileCheck("/sys/class/video/blackout_policy")))
+ BoxInfo.setItem("DisplaySetup", MODEL not in ("dreamone",))
+ BoxInfo.setItem("DM9X0", MODEL in ("dm900", "dm920"))
+ 
+--- a/lib/python/Components/UsageConfig.py
++++ b/lib/python/Components/UsageConfig.py
+@@ -1415,7 +1415,17 @@
+ 	])
+ 	config.misc.erase_flags.addNotifier(updateEraseFlags, immediate_feedback=False)
+ 
+-	if BoxInfo.getItem("ZapMode"):
++	if BoxInfo.getItem("machinebuild") == "x5m" and BoxInfo.getItem("ZapMode"):
++		# X5M: the video layer keeps the last picture (0) or goes black (1) when a channel stops.
++		def setBlackoutPolicy(el):
++			fileWriteLine(BoxInfo.getItem("ZapMode"), "0" if el.value == "hold" else "1", source=MODULE_NAME)
++
++		config.misc.zapmode = ConfigSelection(default="hold", choices=[
++			("mute", _("Black screen")),
++			("hold", _("Hold screen"))
++		])
++		config.misc.zapmode.addNotifier(setBlackoutPolicy, immediate_feedback=False)
++	elif BoxInfo.getItem("ZapMode"):
+ 		def setZapmode(el):
+ 			fileWriteLine(BoxInfo.getItem("ZapMode"), el.value, source=MODULE_NAME)
+ 

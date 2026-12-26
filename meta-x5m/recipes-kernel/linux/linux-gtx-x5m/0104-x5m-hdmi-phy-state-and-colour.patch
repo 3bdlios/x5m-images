@@ -1,0 +1,88 @@
+From: FARES3NZI
+Subject: [PATCH] drm, hdmitx: X5M: state of the PHY, colour of the modes below 2160p50
+
+phy reads 0 on S7D while the picture is on: Enigma2 then enabled the PHY again in front of its
+first mode change and some TVs lost the signal. The colour of the boot loader's 2160p mode
+(4:2:0) was used for every mode; 4:2:0 exists for 2160p50/60 only.
+
+---
+--- a/common_drivers/drivers/drm/meson_hdmi.c	2026-12-25 04:55:48.781381487 +0300
++++ b/common_drivers/drivers/drm/meson_hdmi.c	2026-12-25 04:55:48.845380567 +0300
+@@ -312,6 +312,7 @@
+ 	enum hdmi_vic vic;
+ 	char* colour_sampling[] = {"RGB","YUV422","YUV444","YUV420"};
+ 	struct hdmitx_color_attr fmt_attr = {};
++	const char *boot_attr = common->fmt_attr;
+ 
+ 	if (!outputmode) {
+ 		DRM_ERROR("%s current mode empty.\n", __func__);
+@@ -333,6 +334,12 @@
+ 	hdmitx_parse_color_attr(common->fmt_attr, &fmt_attr.colorformat, &fmt_attr.bitdepth, &fmt_attr.colorrange);
+ 	fmt_attr.bitdepth = colordepth_to_bitdepth(fmt_attr.bitdepth);
+ 
++	/* X5M: the boot loader names the colour of its own 2160p mode. 4:2:0 exists for
++	 * 2160p50/60 only, a TV shows nothing with it in the other modes: choose there. */
++	if (box_is_x5m() && fmt_attr.colorformat == HDMI_COLORSPACE_YUV420 &&
++	    !is_hdmi4k_support_420(vic & 0xff))
++		boot_attr = "";
++
+ 	// try autoselect
+ 	// check if any colour subsampling is set
+ 	// force colour subsampling when DV mode
+@@ -347,10 +354,10 @@
+ 			DRM_INFO("[%s]: display colour subsampling is forced to %s by Dolby Vision tunneling\n", __func__,
+ 				colour_sampling[attr->colorformat]);
+ 	} else {
+-		if (strstr(common->fmt_attr, "rgb") == NULL &&
+-		    strstr(common->fmt_attr, "420") == NULL &&
+-		    strstr(common->fmt_attr, "422") == NULL &&
+-		    strstr(common->fmt_attr, "444") == NULL) {
++		if (strstr(boot_attr, "rgb") == NULL &&
++		    strstr(boot_attr, "420") == NULL &&
++		    strstr(boot_attr, "422") == NULL &&
++		    strstr(boot_attr, "444") == NULL) {
+ 			if (is_hdmi4k_support_420(vic & 0xff)) {
+ 				if (!meson_hdmitx_y420_only(&common->rxcap, vic) &&
+ 				    is_support_y422(&common->rxcap))
+@@ -368,7 +375,7 @@
+ 		else
+ 		{
+ 			DRM_INFO("[%s]: display colour subsampling is forced by attr to %s: %s\n", __func__,
+-				colour_sampling[fmt_attr.colorformat], common->fmt_attr);
++				colour_sampling[fmt_attr.colorformat], boot_attr);
+ 				attr->colorformat = fmt_attr.colorformat;
+ 		}
+ 	}
+@@ -387,9 +394,9 @@
+ 				attr->bitdepth);
+ 	} else {
+ 		// check colourdepth
+-		if (strstr(common->fmt_attr, "bit") != NULL) {
++		if (strstr(boot_attr, "bit") != NULL) {
+ 			DRM_INFO("[%s]: display colourdepth is forced by attr to %d bits: %s\n", __func__,
+-				fmt_attr.bitdepth, common->fmt_attr);
++				fmt_attr.bitdepth, boot_attr);
+ 				attr->bitdepth = fmt_attr.bitdepth;
+ 		} else {
+ 			if (common->rxcap.ColorDeepSupport & 0x78 && attr->colorformat != HDMI_COLORSPACE_YUV420) {
+--- a/common_drivers/drivers/media/vout/hdmitx_common/hdmitx_sysfs_common.c	2026-12-25 04:55:48.801381200 +0300
++++ b/common_drivers/drivers/media/vout/hdmitx_common/hdmitx_sysfs_common.c	2026-12-25 04:55:49.197375505 +0300
+@@ -11,6 +11,7 @@
+ #include <linux/delay.h>
+ #include <linux/amlogic/media/vout/vinfo.h>
+ #include <linux/amlogic/media/vout/hdmitx_common/hdmitx_common.h>
++#include <linux/x5m-box.h>
+ 
+ #include "hdmitx_sysfs_common.h"
+ #include "hdmitx_log.h"
+@@ -798,6 +799,10 @@
+ 	int state = 0;
+ 
+ 	state = hdmitx_hw_get_state(global_tx_hw, STAT_TX_PHY, 0);
++	/* The S7D transmitter has no such state (always 0). Enigma2 took the output for switched
++	 * off and enabled the PHY of a running picture: some TVs lost the signal. */
++	if (box_is_x5m())
++		state = !READ_ONCE(global_tx_hw->standby_phy_off);
+ 	pos += snprintf(buf + pos, PAGE_SIZE, "%d\n", state);
+ 
+ 	return pos;

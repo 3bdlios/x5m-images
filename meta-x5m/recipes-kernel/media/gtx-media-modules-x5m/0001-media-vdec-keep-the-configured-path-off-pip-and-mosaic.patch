@@ -1,0 +1,23 @@
+media: vdec: keep the configured path off PiP and mosaic decoders
+
+vdec_vfm_path sent every decoder through deinterlace to amvideo, the second
+picture as well: both met at the main layer and one of them stopped.
+
+Signed-off-by: FARES3NZI
+---
+--- a/drivers/frame_provider/decoder/utils/vdec.c	2026-12-25 02:00:05.647433397 +0300
++++ b/drivers/frame_provider/decoder/utils/vdec.c	2026-12-25 02:00:05.715432424 +0300
+@@ -3614,7 +3614,12 @@
+ 			}
+ 		}
+ 
+-		if (strncmp("disable", vfm_path, strlen("disable"))) {
++		/* a second picture and the mosaic have their own receiver: the
++		 * configured path is the one of the main picture
++		 */
++		if (strncmp("disable", vfm_path, strlen("disable")) &&
++			p->frame_base_video_path != FRAME_BASE_PATH_PIP_TUNNEL_MODE &&
++			p->frame_base_video_path != FRAME_BASE_PATH_V4L_OSD) {
+ 			snprintf(vdec->vfm_map_chain, VDEC_MAP_NAME_SIZE,
+ 				"%s %s", vdec->vf_provider_name, vfm_path);
+ 			snprintf(vdec->vfm_map_id, VDEC_MAP_NAME_SIZE,

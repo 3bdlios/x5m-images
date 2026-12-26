@@ -1,0 +1,26 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# X5M (amlx5m). Copyright 2026 FARES3NZI.
+# The amlx5m boot medium for Enigma2 MultiBoot, ofgwrite and amlx5m-update:
+# /dev/block/by-name/bootoptions (FAT, AMLX5BOOT) and linuxkernel (partition 2).
+# enigma.info: the box is Amlogic X5M in Enigma2's information screens.
+[ "${1:-start}" = start ] || exit 0
+boot=$(blkid -t LABEL=AMLX5BOOT -o device 2>/dev/null | head -n 1)
+[ -b "$boot" ] || exit 0
+case "$boot" in
+	*[0-9]p1) kernel=${boot%p1}p2 ;;
+	*) kernel=${boot%1}2 ;;
+esac
+mkdir -p /dev/block/by-name
+ln -sfn "$boot" /dev/block/by-name/bootoptions
+ln -sfn "$kernel" /dev/block/by-name/linuxkernel
+
+info=/usr/lib/enigma.info
+if [ -f "$info" ]; then
+	new=$(mktemp)
+	sed -e "s/^displaybrand=.*/displaybrand='Amlogic'/" -e "s/^displaymodel=.*/displaymodel='X5M'/" -e '/^checksum=/d' "$info" > "$new"
+	echo "checksum=$(md5sum "$new" | cut -d ' ' -f 1)" >> "$new"
+	cmp -s "$new" "$info" || cat "$new" > "$info"
+	rm -f "$new"
+fi
+exit 0

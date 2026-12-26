@@ -1,0 +1,15 @@
+--- a/lib/dvb/filepush.cpp
++++ b/lib/dvb/filepush.cpp
+@@ -345,7 +345,11 @@
+ 				m_run_state = 1;
+ 		}
+ 
+-	} while (m_stop == 0 && terminalEvent < 0);
++	/* A new pause can arrive after resume released m_run_mutex but before
++	 * this loop condition. Stay alive for that pause and acknowledge it on
++	 * the next pass; otherwise pause() waits forever for an exited worker.
++	 * Copyright © 2026 FARES3NZI (X5M race fix). */
++	} while (m_stop != 1 && terminalEvent < 0);
+ 	eDebug("[eFilePushThread] STOP");
+ }
+ 
