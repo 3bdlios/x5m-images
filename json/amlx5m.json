@@ -1,11 +1,11 @@
 {
- "version": "0.9.1",
- "date": "2026-12-22",
- "url": "https://github.com/3bdlios/x5m-images/releases/download/amlx5m-0.9.1/kernel.img",
- "sha256": "faab826121dfc724498253a7b7258b959f004cdb4ab34122391d06dd0ef96d56",
- "size": 31021056,
+ "version": "0.9.8",
+ "date": "2026-12-26",
+ "url": "https://github.com/3bdlios/x5m-images/releases/download/amlx5m-0.9.8/kernel.img",
+ "sha256": "a3c7fb52558804baf76d59f388b50602ef42a636fe0376e98b568283fef2bbf9",
+ "size": 31213568,
  "notes": {
-  "en": "Test release of the amlx5m update from the recovery.",
-  "ar": "نسخة تجريبية لتحديث amlx5m من الريكفري."
+  "en": "New kernel: two 2160p channels, HDMI colour that fits the TV. Update the software first.",
+  "ar": "نواة جديدة: قناتين 4K مع بعض، ولون HDMI يناسب الشاشة. حدّث البرنامج أولًا."
  }
 }
